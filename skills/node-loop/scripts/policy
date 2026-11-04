@@ -12,6 +12,7 @@
 #             unknown route, invalid policy snapshot).
 # The floors come from POLICY in <run-dir>/meta.env (the run's snapshot); unset means the lowest floors, direct and standard.
 # Effective review level = max(declared `## Review` level, floor, highest `escalate` level for the id in <run-dir>/ledger.md).
+# Each distinct focus is listed once (exact match, first occurrence wins), so REVIEWERS = 1 + distinct focuses.
 # Markdown is parsed by the sourced sections.sh.
 set -euo pipefail
 
@@ -136,6 +137,14 @@ cmd_plan() {
 # Returns 1 with a stderr message on an invalid declared level or a focus/level mismatch; exits 2 on input errors.
 resolve_review() {
   local run_dir=$1 id=$2 node declared rank floor_rank level_rank_n esc_level esc_text focus_count=0 focuses="" focus
+  # add_focus <text>: keep each distinct focus once (exact match, first occurrence wins).
+  add_focus() {
+    case $'\n'"$focuses" in
+      *$'\n'"$1"$'\n'*) return 0 ;;
+    esac
+    focuses="$focuses$1"$'\n'
+    focus_count=$((focus_count + 1))
+  }
   [[ "$id" =~ $NODE_RE ]] || usage "invalid plan node id: $id"
   node="$run_dir/nodes/$id.md"
   [ -f "$node" ] || usage "plan node file not found: $node"
@@ -152,8 +161,7 @@ resolve_review() {
 
   while IFS= read -r focus; do
     [ -n "$focus" ] || continue
-    focuses="$focuses$focus"$'\n'
-    focus_count=$((focus_count + 1))
+    add_focus "$focus"
   done < <(items "$node" Review)
 
   if [ -f "$run_dir/ledger.md" ]; then
@@ -163,8 +171,7 @@ resolve_review() {
       [ -n "$level_rank_n" ] || continue
       [ "$level_rank_n" -le "$rank" ] || rank=$level_rank_n
       [ -n "$esc_text" ] || continue
-      focuses="$focuses$esc_text"$'\n'
-      focus_count=$((focus_count + 1))
+      add_focus "$esc_text"
     done < <(awk -v id="$id" '
       $2 == id && $3 == "escalate" {
         level = "-"

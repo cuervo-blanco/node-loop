@@ -5,7 +5,7 @@
 # Line format: <ISO-8601 UTC> <subject> <event>[ k=v]...[ -- text]
 # Grammar (subjects, events, keys) lives in docs/CONTRACT.md "Ledger grammar".
 # Every key listed for an event is required, so the forge view can rely on it.
-# Free text is display-only; newlines in it are flattened so one event stays one line.
+# Free text is display-only, except that a plan node `escalate` requires non-blank text (its focus); newlines in it are flattened so one event stays one line.
 # The line is written with a single printf >> so concurrent writers do not interleave.
 # Exit 2 with a usage message on any invalid input.
 set -euo pipefail
@@ -153,6 +153,10 @@ done
 text=$(printf '%s' "$text" | tr '\r\n\t' '   ')
 # Trim surrounding whitespace.
 text=$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+
+if [ "$kind:$event" = "node:escalate" ] && [ -z "$text" ]; then
+  usage "escalate requires a focus: -- <text>"
+fi
 
 line="$(date -u +%Y-%m-%dT%H:%M:%SZ) $subject $event$pairs"
 if [ -n "$text" ]; then

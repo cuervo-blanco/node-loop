@@ -102,6 +102,8 @@ test_escalate_accepts_and_rejects() {
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=standard)" "standard rejected"
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=none)" "none rejected"
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate level=council)" "missing round"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=council)" "escalate without text rejected"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=specialist -- "  ")" "escalate with whitespace-only text rejected"
 }
 
 run_tests

@@ -208,6 +208,18 @@ test_review_escalation_keeps_declared_focuses_first() {
   assert_eq $'LEVEL=specialist\nMIN=standard\nREVIEWERS=3\nFOCUS=declared focus\nFOCUS=late focus' "$OUT" "output"
 }
 
+test_review_drops_repeated_focus() {
+  local d
+  d=$(new_run)
+  add_node "$d" 01-a $'specialist\n\n- auth tokens'
+  escalate "$d" 01-a specialist "auth tokens"
+  escalate "$d" 01-a council "race in the queue"
+  escalate "$d" 01-a council "race in the queue"
+  run_policy review "$d" 01-a
+  assert_eq 0 "$RC" "exit code"
+  assert_eq $'LEVEL=council\nMIN=standard\nREVIEWERS=3\nFOCUS=auth tokens\nFOCUS=race in the queue' "$OUT" "duplicate focus listed once"
+}
+
 test_review_html_comments_skipped() {
   local d
   d=$(new_run)

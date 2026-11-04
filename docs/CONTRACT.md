@@ -145,7 +145,7 @@ The plan node's `## Review` section (see "Plan node file"; optional, missing mea
 
 The planner (and the chair, for fix plan nodes) picks the level by behavioural risk: `standard` when the acceptance commands catch wrong behaviour; `specialist` when the change touches a risk area (security, data, concurrency, public interface, migrations), naming the area as the focus; `council` when a failure would cross plan nodes or ship irreversible or user-visible behaviour.
 
-Effective level (`policy review <run-dir> <node-id>`) = max(declared level, configured floor, highest `escalate` level recorded for the id in `ledger.md`). Focuses are the `## Review` items followed by the `escalate` texts in ledger order. `REVIEWERS` = 1 + number of focuses.
+Effective level (`policy review <run-dir> <node-id>`) = max(declared level, configured floor, highest `escalate` level recorded for the id in `ledger.md`). Focuses are the `## Review` items followed by the `escalate` texts in ledger order; a focus text that repeats an earlier one (exact match after trimming) is a duplicate focus and is dropped, so the first occurrence wins. `REVIEWERS` = 1 + number of distinct focuses.
 
 ### Escalation
 
@@ -294,7 +294,7 @@ One event per line, written only by `scripts/ledger`:
 <ISO-8601 UTC, seconds, Z> <subject> <event>[ key=value]...[ -- free text]
 ```
 
-- Values contain no spaces; free text after ` -- ` is display-only.
+- Values contain no spaces; free text after ` -- ` is display-only, except the required `escalate` text (the focus).
 - Subjects: `run`, `scout`, `plan`, `council`, `seat-1`, `seat-2`, `seat-3`, or a plan node id matching `^[0-9]{2}-[a-z0-9-]+$`.
 
 | Subject | Events (keys) |
@@ -308,7 +308,7 @@ One event per line, written only by `scripts/ledger`:
 
 `round` starts at 1. A `fail`/`fence` event is a kickback; the next `implement` carries `round+1`. Cap: three kickbacks, so round 5 never starts; after round-4 `fail` the orchestrator writes `ruled` or `blocked`.
 
-Value sets: `route` mode and min are in `direct|investigate|plan` (text = reason); `depth` level and min are in `standard|specialist|council`, reviewers is an integer >= 1; `escalate` level is `specialist|council` (text = the focus). `depth` is written after `queued` and again after every `escalate`; `route` is written at the start of step 3 and again when the planner escalates. `council skipped` replaces the council's `start`/`done` events for the run.
+Value sets: `route` mode and min are in `direct|investigate|plan` (text = reason); `depth` level and min are in `standard|specialist|council`, reviewers is an integer >= 1; `escalate` level is `specialist|council` and its text (the focus) is required: `ledger` exits 2 on an `escalate` with no text or whitespace-only text, since a level raise without a focus can never resolve. `depth` is written after `queued` and again after every `escalate`; `route` is written at the start of step 3 and again when the planner escalates. `council skipped` replaces the council's `start`/`done` events for the run.
 
 A `fence` also covers a leak into REPO found by `check-result`'s leak check; its paths are the leaked ones.
 
@@ -339,7 +339,7 @@ Example:
 | `check-result` | `check-result <run-dir> <node-id> <round> <base> <head>` | runs `leak-check`, then `fence-check` on `base..head`; when `specialists route` prints `SPECIALIST=`, also `fence-check <that file> <base> <head> Owns`; on a violation writes one `fence` ledger line for the sorted, de-duplicated union of paths, captures `reviews/<id>-r<round>.patch`, prints the paths; exit 0 clean, 1 violation (kick back), 2 usage or input error or stash failure or `specialists route` exit 1 |
 | `pre-dispatch` | `pre-dispatch <run-dir> <wave>` | REPO clean: exit 0, silent; dirty: stashes everything as `node-loop-orchestrator-wave<W>`, writes `run dirty wave=<W> paths=<count>`, prints the paths, exit 0; exit 2 on usage or failed stash |
 | `specialists` | `specialists check <specialists-dir> <repo-root>`, `specialists models <specialists-dir>`, `specialists route <run-dir> <node-id>` | see "Project configuration"; exit 0 ok, 1 problem, 2 usage |
-| `policy` | `policy check <policy-file>`, `policy plan <run-dir> <route>`, `policy review <run-dir> <node-id>`, `policy council <run-dir>` | reads `POLICY` from `<run-dir>/meta.env` (unset = lowest floors). `check`: one problem per line; exit 0 silent when valid, 1 on problems, 2 on usage or missing file. `plan`: prints `MODE=<max(route, floor)>` and `MIN=<floor>`; exit 0, 2 on usage, unknown route or invalid snapshot. `review`: effective level = max(declared, floor, highest `escalate` level for the id in `ledger.md`); prints `LEVEL=`, `MIN=`, `REVIEWERS=<1 + focuses>`, then one `FOCUS=<text>` per focus (`## Review` items, then escalate texts in ledger order); exit 1 with a stderr message on an invalid declared level or a focus/level mismatch, 2 on usage, bad id or missing plan node file. `council`: prints `run` when any `nodes/*.md` resolves to `council`, else `skip` (no plan nodes: `skip`); exit 1 when any plan node fails `review`, 2 on usage |
+| `policy` | `policy check <policy-file>`, `policy plan <run-dir> <route>`, `policy review <run-dir> <node-id>`, `policy council <run-dir>` | reads `POLICY` from `<run-dir>/meta.env` (unset = lowest floors). `check`: one problem per line; exit 0 silent when valid, 1 on problems, 2 on usage or missing file. `plan`: prints `MODE=<max(route, floor)>` and `MIN=<floor>`; exit 0, 2 on usage, unknown route or invalid snapshot. `review`: effective level = max(declared, floor, highest `escalate` level for the id in `ledger.md`); prints `LEVEL=`, `MIN=`, `REVIEWERS=<1 + distinct focuses>`, then one `FOCUS=<text>` per distinct focus (`## Review` items, then escalate texts in ledger order; duplicate focuses are dropped, first occurrence wins); exit 1 with a stderr message on an invalid declared level or a focus/level mismatch, 2 on usage, bad id or missing plan node file. `council`: prints `run` when any `nodes/*.md` resolves to `council`, else `skip` (no plan nodes: `skip`); exit 1 when any plan node fails `review`, 2 on usage |
 
 `sections.sh` is sourced, not executable (`. "$SCRIPT_DIR/sections.sh"`): `section <file> <heading>` (lines after `## <heading>` up to the next `## `, HTML comments skipped), `first_line <file> <heading>`, `items <file> <heading>` (full text of each `- ` item outside HTML comments, `- ` stripped, trimmed). `specialists` and `policy` source it; no script has a second section parser.
 
