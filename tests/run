@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# tests/run [file...]: run test files (default: every tests/*.test.sh), each with bash.
+# Prints `ok <file>` or `FAIL <file>` (plus the file's output) per file; exits 1 when any file fails.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ "$#" -eq 0 ]; then
+  set -- "$here"/*.test.sh
+fi
+
+failed=0
+for f in "$@"; do
+  rc=0
+  out=$(bash "$f" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    printf 'ok %s\n' "$f"
+  else
+    printf 'FAIL %s\n' "$f"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    failed=1
+  fi
+done
+exit "$failed"
