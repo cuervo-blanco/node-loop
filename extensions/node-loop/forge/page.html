@@ -291,7 +291,7 @@ function build(s) {
     const cy = midY + (i - 1) * CRUCIBLE_GAP;
     addLink(`ln:council>seat-${i + 1}`, inletX, midY, cx - 32, cy - 26, (st) => st.council.status !== "pending");
     addCrucible(i, cx, cy);
-    addLink(`ln:seat-${i + 1}>ship`, cx + 30, cy - 4, outletX, midY, (st) => st.council.status === "clean" || st.council.status === "fix");
+    addLink(`ln:seat-${i + 1}>ship`, cx + 30, cy - 4, outletX, midY, (st) => ["clean", "fix", "skipped"].includes(st.council.status));
   }
 
   // Ship: an ingot that lights up and cools when the run is done.
@@ -369,8 +369,14 @@ function applyState(s) {
     let status, round = 0, text;
     if (p.id === "ch:scout") {
       const ps = s.plan.status;
-      status = ps === "scouting" ? "pouring" : ps === "pending" ? "queued" : "passed";
-      text = { pouring: "scouting", queued: "waiting", passed: "done" }[status];
+      if (s.plan.route === "direct") {
+        // A direct route runs no scouts: the lane reads skipped and stays cooled.
+        status = "passed";
+        text = "skipped";
+      } else {
+        status = ps === "scouting" ? "pouring" : ps === "pending" ? "queued" : "passed";
+        text = { pouring: "scouting", queued: "waiting", passed: "done" }[status];
+      }
     } else if (p.id === "ch:plan") {
       const ps = s.plan.status;
       status = ps === "drafting" ? "pouring"
@@ -398,7 +404,8 @@ function applyState(s) {
   for (const c of crucibles) {
     const seat = council.seats[c.n - 1];
     setStatus(c, seat.status, 0);
-    c.label.textContent = seat.status === "done"
+    c.label.textContent = council.status === "skipped" ? "skipped"
+      : seat.status === "done"
       ? `seat ${c.n} ${seat.findings} finding${seat.findings === 1 ? "" : "s"}`
       : `seat ${c.n} ${seat.status === "running" ? "pouring" : "pending"}`;
     c.label.setAttribute("fill", seat.status === "running" ? SUB_COLOR.pouring : seat.status === "done" ? "#a8a8a8" : SUB_COLOR.queued);

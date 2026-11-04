@@ -10,15 +10,19 @@
  * - plan.status: pending | scouting | scouted | drafting | drafted | revised | approved.
  *   Scout events fold into plan.status because State carries no scout field; the page draws
  *   the scout channel from it.
- * - council.status: pending | running | verify | clean | fix
+ * - plan.route: direct | investigate | plan | null (null until a `plan route` line; the latest
+ *   line wins, so an escalation re-routes it; plan.status is not affected).
+ * - council.status: pending | running | verify | clean | fix | skipped (`council skipped`)
  * - seat status: pending | running | done; findings is null until the seat finishes.
  * - node round: 0 while queued, otherwise the round of the latest event that carried one.
+ *   Plan node events `depth` and `escalate` are accepted and change neither status nor round.
  */
 
 export type RunStatus = "none" | "running" | "done" | "blocked";
 export type PlanStatus = "pending" | "scouting" | "scouted" | "drafting" | "drafted" | "revised" | "approved";
 export type NodeStatus = "queued" | "pouring" | "review" | "kickback" | "passed" | "merged" | "ruled" | "blocked";
-export type CouncilStatus = "pending" | "running" | "verify" | "clean" | "fix";
+export type CouncilStatus = "pending" | "running" | "verify" | "clean" | "fix" | "skipped";
+export type PlanRoute = "direct" | "investigate" | "plan";
 export type SeatStatus = "pending" | "running" | "done";
 
 export interface RunMeta {
@@ -43,7 +47,7 @@ export interface Seat {
 
 export interface State {
   run: { id: string; repo: string; goal: string; status: RunStatus };
-  plan: { status: PlanStatus };
+  plan: { status: PlanStatus; route: PlanRoute | null };
   nodes: PlanNode[];
   council: { status: CouncilStatus; seats: Seat[] };
   /** Timestamp of the last valid ledger event, null when there is none. */
@@ -73,6 +77,8 @@ const NODE_EVENTS: Record<string, true> = {
   merged: true,
   ruled: true,
   blocked: true,
+  depth: true,
+  escalate: true,
 };
 
 /** Splits one ledger line into its parts; returns null for anything that is not an event. */
@@ -106,7 +112,7 @@ function int(value: string | undefined, fallback: number): number {
 export function parseLedger(text: string, meta: RunMeta): State {
   const state: State = {
     run: { id: meta.id, repo: meta.repo, goal: meta.goal, status: "none" },
-    plan: { status: "pending" },
+    plan: { status: "pending", route: null },
     nodes: [],
     council: {
       status: "pending",
@@ -173,6 +179,10 @@ function applyEvent(
     if (event === "start") state.plan.status = "drafting";
     else if (event === "done") state.plan.status = "drafted";
     else if (event === "revised") state.plan.status = "revised";
+    else if (event === "route") {
+      if (keys.mode !== "direct" && keys.mode !== "investigate" && keys.mode !== "plan") return false;
+      state.plan.route = keys.mode;
+    }
     else if (event === "approved") state.plan.status = "approved";
     else return false;
     return true;
@@ -186,7 +196,8 @@ function applyEvent(
         seat.status = "pending";
         seat.findings = null;
       }
-    } else if (event === "verify") state.council.status = "verify";
+    } else if (event === "skipped") state.council.status = "skipped";
+    else if (event === "verify") state.council.status = "verify";
     else if (event === "done") state.council.status = keys.verdict === "fix" ? "fix" : "clean";
     else return false;
     return true;
@@ -244,6 +255,10 @@ function applyEvent(
     case "blocked":
       node.status = "blocked";
       node.round = round;
+      break;
+    case "depth":
+    case "escalate":
+      // Review depth is not drawn; the event only counts as activity.
       break;
   }
   return true;
