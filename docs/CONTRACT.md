@@ -20,7 +20,7 @@ package.json                     name "node-loop"; omp.extensions -> ["extension
 .omp-plugin/marketplace.json     catalog for /marketplace add exit-node/node-loop
 skills/node-loop/SKILL.md        orchestrator procedure
 skills/node-loop/resume.md       resume procedure, read when the user says resume
-skills/node-loop/scripts/        preflight, run-init, ledger, check-result (fence-check + leak-check), pre-dispatch, review-package (bash + git only)
+skills/node-loop/scripts/        preflight, run-init, ledger, check-result (fence-check + leak-check), pre-dispatch, review-package, specialists (bash + git only)
 skills/node-spec/SKILL.md        what a plan node is, sizing rules, smells
 skills/node-spec/template.md     plan node file template
 skills/node-council/SKILL.md     chair procedure: dispatch seats, verify findings
@@ -33,6 +33,8 @@ extensions/node-loop/index.ts    keyword hook, /exitnode command, setup, wiring
 extensions/node-loop/setup.ts    role pickers, isolation settings
 extensions/node-loop/forge/      ledger parser, localhost server, page
 docs/CONTRACT.md                 this file
+.node-loop/specialists/<name>.md  optional, in the target repo (not this one): specialist config, see "Project configuration"
+tests/                           run, lib.sh, one <script>.test.sh per script; see "Tests"
 README.md
 ```
 
@@ -59,6 +61,50 @@ Preflight (`scripts/preflight`) fails if any role above is missing from `omp con
 Preflight also fails if the current repo has no `user.name` or no `user.email` (`git config --get`), and prints the fix `git config user.name` / `git config user.email`.
 Reason: omp silently falls back to the parent session's model when an agent's role is missing, an unresolvable id fails mid-run, and a repo with no identity makes every implementer commit fail mid-run.
 
+When project configuration is present, preflight also runs `specialists check` and `specialists models` and adds the problem lines listed in "Project configuration"; the existing checks are unchanged.
+
+## Project configuration
+
+Repository-specific configuration lives in the target repo, never in this plugin. A specialist is one module of the repo: who owns which paths, which docs apply, which commands verify it, and optionally which model implements it.
+
+- **Location.** `.node-loop/specialists/<name>.md` at the repo root, committed (an untracked file makes `run-init` refuse a dirty tree, as today). `<name>` is the file stem and matches `^[a-z0-9][a-z0-9-]*$`.
+- **Present or absent.** Configuration is present when `.node-loop/specialists/` holds at least one `*.md`. With no `*.md` there, everything behaves exactly as before: every script output, meta.env key, ledger line, plan node file and agent context is unchanged.
+
+### Specialist file format
+
+First line `# <name>: <one-line summary>`. Then only these `## ` headings, each at most once:
+
+- `## Responsibilities` (required): non-blank prose; what the module does and its invariants.
+- `## Owns` (required): at least one `- ` item in fence syntax (exact path, `dir/`, or a bash pattern whose `*` also matches `/`). The ownership boundary.
+- `## Docs` (optional): `- ` items, repo-relative paths that must exist.
+- `## Verify` (optional): `- ` items, each one backticked repo-relative command run from the repo root.
+- `## Model` (optional): one line `provider/model-id[:level]` (contains `/`, no whitespace), the model for this specialist's implementers.
+
+Sections are parsed as in `fence-check`: a section is the lines after `## <Heading>` up to the next `## `; an entry is the first whitespace token of a `- ` line with backticks stripped.
+
+### `specialists` script
+
+- `specialists check <specialists-dir> <repo-root>`: validates every `*.md`. Prints one `<file name>: <problem>` line per problem. Exit 0 and silent when valid, 1 on problems, 2 on usage (directory missing, wrong arguments).
+- `specialists models <specialists-dir>`: prints `<name> <model>` for each specialist that has a `## Model`, sorted by name. Exit 0; 2 on usage.
+- `specialists route <run-dir> <node-id>`: reads the plan node's `## Specialist` section (first non-blank line, backticks stripped). Missing section or `none`: prints nothing, exit 0. A name: prints `SPECIALIST=<abs path of $SPECIALISTS/<name>.md>` and, when that file has a `## Model`, `MODEL=<model>`; exit 0. Unknown name, or a name in a run whose meta.env has no `SPECIALISTS`: message on stderr, exit 1. Usage, bad node id or missing node file: exit 2.
+
+### Preflight problems
+
+Only when configuration is present, preflight adds these problems (exact prefixes):
+
+- `specialist config invalid: <file>: <problem>`, one per `specialists check` line.
+- `specialist model unresolved: <name> = <model>`: the selector (thinking suffix stripped) is not in `omp models --json`.
+- `specialist model not granted: <name> = <model>`: no `modelRoles` value has the same selector.
+- `specialist model not allowed: <name> = <model>`: `task.perCallModelAllow` is non-empty and lacks the selector.
+- `task.perCallModel is '<value>', expected 'on'`: only when some specialist has a model.
+- `task.agentModelOverrides sets node-implementer`: only when some specialist has a model.
+
+When any of these occurred it prints `Fix: edit .node-loop/specialists/ or the omp settings named above (README "Project configuration")`. `Run: exitnode setup` still prints only for the existing role and isolation problems.
+
+### Per-call model gating
+
+Facts from omp (`task-agent-discovery.md`, "Per-call model"): a per-call `model` needs `task.perCallModel: on` (default `off`; only the global operator config can raise it); it must be one exact `provider/id[:level]`; it must equal a configured `modelRoles` value to be granted; it must appear in `task.perCallModelAllow` when that list is non-empty; and it conflicts with a `task.agentModelOverrides` entry for the agent. `omp config get` prints `off`, `{}` and `[]` for these defaults.
+
 ## Agents
 
 All agents: `structured: true`, `spawns: ""` except council-chair, explicit `tools`, `model: "@<role>"`, `autoloadSkills` where listed.
@@ -71,6 +117,8 @@ Every agent writes prose to files in the run dir and yields only the JSON below.
 | node-reviewer | read, grep, glob, bash, write | node-spec | "" |
 | council-chair | read, grep, glob, bash, write, task | node-council | council-seat-1, council-seat-2, council-seat-3 |
 | council-seat-N | read, grep, glob, bash, write | (none) | "" |
+
+Optional context keys, omitted when they do not apply (never passed as `none`): `SPECIALISTS=<run-dir>/specialists` for node-planner and council-chair; `SPECIALIST=<abs path of the specialist file>` for node-implementer and node-reviewer. Output schemas are unchanged. The implementer's task item may also carry the `task` tool's per-item `model` (see "Project configuration").
 
 Isolation: an implementer works only in its own checkout (its working directory) and translates any absolute path in its plan node to that checkout.
 The reviewer runs acceptance commands only in a throwaway worktree, never in its starting directory, which is the main checkout.
@@ -125,7 +173,8 @@ council-chair:
 | File | Writer | Reader |
 |---|---|---|
 | `goal.md` | run-init (user goal verbatim) | planner, chair |
-| `meta.env` | run-init: `REPO=`, `BASE_BRANCH=`, `RUN_BRANCH=`, `BASE_SHA=` | scripts, orchestrator |
+| `meta.env` | run-init: `REPO=`, `BASE_BRANCH=`, `RUN_BRANCH=`, `BASE_SHA=`; plus `SPECIALISTS=<run-dir>/specialists` (printf %q) when project configuration is present | scripts, orchestrator |
+| `specialists/*.md` (snapshot of the repo's `.node-loop/specialists/*.md`, only when configuration is present; fixed for the run even if a plan node edits the repo's copy) | run-init | `specialists route`, planner, chair, implementer, reviewer |
 | `scout/*.md` | scouts | planner only |
 | `brief.md` (max ~150 lines: conventions, commands, architecture map) | planner | every agent |
 | `plan.md` (goal restated, node table, waves, risks) | planner | user, orchestrator |
@@ -161,9 +210,13 @@ Exposes: <interfaces later nodes rely on, or "none">
 - [ ] checkable statement - `exact command proving it`
 ## Depends on
 NN-slug, NN-slug | none
+## Specialist
+<specialist name | none>
 ```
 
-`fence-check` reads only the list items under `## Fence` (first token of each `- ` line).
+`fence-check` reads only the list items under `## Fence` (first token of each `- ` line); with a heading argument it reads that section instead.
+
+`## Specialist` is optional and last. It holds one line: a specialist name from `$SPECIALISTS` or `none`. It is written only in runs whose meta.env has `SPECIALISTS`; a missing section or `none` means the generic implementer, exactly as without configuration.
 
 Acceptance commands and every path are repo-relative and run from the root of the implementer's checkout: no absolute path, no `cd`.
 
@@ -212,24 +265,25 @@ Example:
 | `preflight` | `preflight` | prints `ok` or each problem + `Run: exitnode setup`; exit 1 on problems |
 | `run-init` | `run-init "<goal>"` (in target repo) | refuses dirty tree or detached HEAD; creates run dir + `RUN_BRANCH=node-loop/<run-id>` from HEAD and checks it out; writes `goal.md`, `meta.env`, empty files; ledger `run start`; prints run dir abs path |
 | `ledger` | `ledger <run-dir> <subject> <event> [k=v...] [-- text]` | validates subject/event/keys against the grammar; appends; exit 2 on invalid |
-| `fence-check` | `fence-check <node-file> <base> <head>` | prints each changed path outside the fence; exit 1 if any, 0 if clean |
+| `fence-check` | `fence-check <node-file> <base> <head> [heading]` | prints each changed path outside the list items under `## <heading>` (default `Fence`); exit 1 if any, 0 if clean |
 | `review-package` | `review-package <run-dir> <node-id> <round> <base> <head>` | writes `reviews/<id>-r<round>.md` and `.patch`; prints the `.md` path |
 | `leak-check` | `leak-check <run-dir> <node-id> <round>` | REPO clean: exit 0, silent; leak: writes `reviews/<id>-r<round>-leak.patch`, prints the leaked paths, stashes them as `node-loop-leak-<id>-r<round>`; exit 1 on leak, 2 on usage or input error |
-| `check-result` | `check-result <run-dir> <node-id> <round> <base> <head>` | runs `leak-check`, then `fence-check` on `base..head`; on a violation writes the `fence` ledger line, captures `reviews/<id>-r<round>.patch`, prints the paths; exit 0 clean, 1 violation (kick back), 2 usage or input error or stash failure |
+| `check-result` | `check-result <run-dir> <node-id> <round> <base> <head>` | runs `leak-check`, then `fence-check` on `base..head`; when `specialists route` prints `SPECIALIST=`, also `fence-check <that file> <base> <head> Owns`; on a violation writes one `fence` ledger line for the sorted, de-duplicated union of paths, captures `reviews/<id>-r<round>.patch`, prints the paths; exit 0 clean, 1 violation (kick back), 2 usage or input error or stash failure or `specialists route` exit 1 |
 | `pre-dispatch` | `pre-dispatch <run-dir> <wave>` | REPO clean: exit 0, silent; dirty: stashes everything as `node-loop-orchestrator-wave<W>`, writes `run dirty wave=<W> paths=<count>`, prints the paths, exit 0; exit 2 on usage or failed stash |
+| `specialists` | `specialists check <specialists-dir> <repo-root>`, `specialists models <specialists-dir>`, `specialists route <run-dir> <node-id>` | see "Project configuration"; exit 0 ok, 1 problem, 2 usage |
 
 ## Orchestrator flow (owned by `skills/node-loop`)
 
 1. `preflight`; stop on failure.
 2. `run-init`; resume instead when the user says resume: rebuild `todo` from `ledger.md`.
-3. Scouts (bundled `scout`, parallel, read-only) write `scout/*.md`.
-4. `node-planner` writes `brief.md`, `plan.md`, `nodes/*.md`. The orchestrator posts the plan to the user as information and continues without waiting; ledger `plan approved` marks it final. Planner `needs-input` questions still wait for answers.
-5. Before each wave: `pre-dispatch` leaves REPO clean; any dirt is stashed as `node-loop-orchestrator-wave<W>` and recorded as `run dirty`, attributed to the scouts, planner or orchestrator. Per wave: dispatch one `node-implementer` per ready plan node, `isolated: true`, all in one `task` call. Context field: run dir, node path, brief path, report path, dep contract sections, and on round > 1 the previous `.patch` and review paths.
-6. On each result: `scripts/check-result` (blocked results included), which runs `leak-check` first (exit 1: a leak into REPO, stashed as `node-loop-leak-<id>-r<K>` and recorded as `fence`) and then `fence-check` on `branchBaseSha..branchName`; exit 1 on either is an automatic kickback with `FENCE_VIOLATIONS`, no reviewer; exit 2 stops the run for a human; else `review-package` then `node-reviewer` (not isolated, reads package + node + report).
+3. Scouts (bundled `scout`, parallel, read-only) write `scout/*.md`. In a run with `SPECIALISTS`, scout areas come from the specialists whose `## Owns` the goal touches.
+4. `node-planner` writes `brief.md`, `plan.md`, `nodes/*.md`; its context carries `SPECIALISTS=<run-dir>/specialists` when meta.env has it. After planning, the orchestrator runs `specialists route <run-dir> <node-id>` on every plan node; exit 1 (unknown specialist, or a name in a run without `SPECIALISTS`) starts a fresh planner with `PLAN_FEEDBACK` set to the error. The orchestrator posts the plan to the user as information and continues without waiting; ledger `plan approved` marks it final. Planner `needs-input` questions still wait for answers.
+5. Before each wave: `pre-dispatch` leaves REPO clean; any dirt is stashed as `node-loop-orchestrator-wave<W>` and recorded as `run dirty`, attributed to the scouts, planner or orchestrator. Per wave: dispatch one `node-implementer` per ready plan node, `isolated: true`, all in one `task` call. Context field: run dir, node path, brief path, report path, dep contract sections, and on round > 1 the previous `.patch` and review paths. For each plan node the orchestrator runs `specialists route <run-dir> <node-id>`; when it prints `SPECIALIST=<path>` the implementer's context also carries `SPECIALIST=<path>`, and when it prints `MODEL=<model>` the implementer's task item sets the `task` tool's per-item `model` field to it. Without route output, nothing is added and the generic implementer runs as before.
+6. On each result: `scripts/check-result` (blocked results included), which runs `leak-check` first (exit 1: a leak into REPO, stashed as `node-loop-leak-<id>-r<K>` and recorded as `fence`) and then `fence-check` on `branchBaseSha..branchName`; when `specialists route` prints `SPECIALIST=`, it also runs `fence-check` on that specialist file with heading `Owns`, and the kickback paths are the sorted, de-duplicated union of both checks in one `fence` ledger line. Exit 1 on any of them is an automatic kickback with `FENCE_VIOLATIONS`, no reviewer; exit 2 (including `specialists route` exit 1) stops the run for a human; else `review-package` then `node-reviewer` (not isolated, reads package + node + report; its task item gets `SPECIALIST=<path>` when route printed it).
 7. Pass: cherry-pick the branch commits onto `RUN_BRANCH`, append Exposes to `contracts.md`, ledger `merged`. Cherry-pick conflict = kickback on the new base with `CONFLICT_PATHS`.
-8. Fail: new fresh `node-implementer` (never revive the old agent), round+1, max 3 kickbacks (4 rounds). It gets exactly one findings key: `PREV_VERDICT` (review fail), `FENCE_VIOLATIONS` (fence or leak), `CONFLICT_PATHS` (cherry-pick conflict), or none for an empty diff; plus `PREV_PATCH` when a diff exists. Nits never kick back; they go to `report.md`.
+8. Fail: new fresh `node-implementer` (never revive the old agent), round+1, max 3 kickbacks (4 rounds). It gets exactly one findings key: `PREV_VERDICT` (review fail), `FENCE_VIOLATIONS` (fence, ownership or leak), `CONFLICT_PATHS` (cherry-pick conflict), or none for an empty diff; plus `PREV_PATCH` when a diff exists; plus the same `SPECIALIST` and `model` as round 1. Nits never kick back; they go to `report.md`.
 9. After round 4 fails: each open finding gets a ruling in `rulings.md` (reviewer wrong, or real but nothing depends on it) or the run stops and asks the user (real and a later node depends on it). No silent drops.
-10. All plan nodes merged: `council-chair` (not isolated) reviews `BASE_SHA..RUN_BRANCH`. `verdict: fix` → its fix nodes enter the loop as a new wave; second council run after fixes, then stop.
+10. All plan nodes merged: `council-chair` (not isolated) reviews `BASE_SHA..RUN_BRANCH`; its context carries `SPECIALISTS` when meta.env has it. `verdict: fix` → its fix nodes (each with `## Specialist` in a run with `SPECIALISTS`, and routed with `specialists route` like any plan node) enter the loop as a new wave; second council run after fixes, then stop.
 11. Write `report.md` (merged nodes, rulings, nits, parking, council result); ledger `run done`.
 
 Progress: the orchestrator mirrors the ledger into the omp `todo` list (phases Scout, Plan, Wave N with one item per plan node, Council, Finish) and posts a 3-line status every ~5 minutes during long waves.
@@ -250,3 +304,10 @@ Progress: the orchestrator mirrors the ledger into the omp `todo` list (phases S
 - Run selection: newest-modified `ledger.md` under `$NODE_LOOP_HOME/*/*/`; switches automatically when a newer run appears.
 - State JSON: `{ run: { id, repo, goal, status }, plan: { status }, nodes: [{ id, wave, deps, status: queued|pouring|review|kickback|passed|merged|ruled|blocked, round }], council: { status, seats: [{ n, status, findings }] }, updatedAt }`.
 - Page: single self-contained HTML (inline CSS/JS/SVG, no network). Flat black background. Plan nodes as channels left→right by wave with dependency joins. Running node: molten metal flowing along its channel with a standing glow at the pour front. Passed/merged: cooled grey. Kickback: metal recedes, glow flickers red, re-pours. Council: three crucibles filling as seats finish. `prefers-reduced-motion`: static glow, no flow.
+
+## Tests
+
+- `bash tests/run` runs every `tests/*.test.sh`; `bash tests/run tests/<name>.test.sh` runs one file. Exit 0 when all pass.
+- `tests/lib.sh` holds the helpers. One `tests/<script>.test.sh` per script under test; a test file starts `set -euo pipefail`, sources `lib.sh`, defines `test_*` functions and ends with `run_tests`.
+- Every repo, run dir and `NODE_LOOP_HOME` lives under a `mktemp` directory; `omp` is always a stub; tests never touch `~/.omp`, the user's git config or this checkout.
+- Scripts under test are called by absolute path, with the temp repo as working directory where the script needs one.
