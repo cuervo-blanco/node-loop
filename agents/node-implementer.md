@@ -71,7 +71,7 @@ When `ROUND` is above 1, a previous implementer's work failed and you continue i
 
 1. Restore that work when `PREV_PATCH` is set: `git apply --3way <PREV_PATCH>`, resolving any conflict it leaves.
 2. Read `REPORT` for the earlier rounds.
-3. Read the findings: `PREV_VERDICT` holds the reviewer's JSON and the path of its written reasoning; `FENCE_VIOLATIONS` lists paths changed outside the fence, and a listed path your checkout does not change leaked into the main checkout, which the orchestrator has already restored, so change nothing for it; `CONFLICT_PATHS` lists paths that clashed with work merged since.
+3. Read the findings: `PREV_VERDICT` holds the reviewer's JSON and the path of its written reasoning, or several verdict JSON paths joined by commas, one per failing reviewer (read and fix every one); `FENCE_VIOLATIONS` lists paths changed outside the fence, and a listed path your checkout does not change leaked into the main checkout, which the orchestrator has already restored, so change nothing for it; `CONFLICT_PATHS` lists paths that clashed with work merged since.
 4. Fix exactly those findings: revert every out-of-fence path, resolve every blocker and major, fill every `scope.shrink` item, remove every `scope.creep` item, rebuild every conflicting change on the current code.
 
 The previous diff is the baseline; a kickback round changes only what the findings name.
