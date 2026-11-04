@@ -22,6 +22,7 @@ In a node-loop run the context gives these as `KEY=value` lines:
 | `BASE_SHA`, `RUN_BRANCH` | the range under review: `BASE_SHA..RUN_BRANCH` |
 | `NEXT_NN` | first free two-digit plan node id |
 | `LEDGER` | absolute path to node-loop's `scripts/ledger` |
+| `SPECIALISTS` | optional: directory of the run's specialist files; omitted when the run has none |
 
 ### Standalone (any branch, no run dir)
 
@@ -103,7 +104,8 @@ Follow `template.md` and the sizing rules in node-spec, with:
 - `## Goal` naming the findings it fixes;
 - `## Fence` covering exactly the code those findings touch, fences disjoint across fix plan nodes because they run as one wave;
 - `## Acceptance` with, per finding, a command that fails on `RUN_BRANCH` today and passes once fixed (a reproducer or test);
-- `## Depends on` naming another fix plan node only when one truly builds on the other, else `none`.
+- `## Depends on` naming another fix plan node only when one truly builds on the other, else `none`;
+- with `SPECIALISTS`, a last section `## Specialist`: the one specialist whose `## Owns` covers every fence entry, else `none`; read every file in `SPECIALISTS` first, and split a group across specialists into one fix plan node per specialist. Without `SPECIALISTS`, write no `## Specialist` section.
 
 Nits get no plan node; they go to `verdict.md`.
 

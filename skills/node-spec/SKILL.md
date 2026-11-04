@@ -10,7 +10,7 @@ File format: [`template.md`](template.md) in this skill directory.
 ## What a plan node is
 
 A plan node is the smallest change one fresh agent can implement and one reviewer can pass or fail from the diff alone.
-"Fresh" means the agent starts with only `brief.md`, its plan node file, and the `contracts.md` sections of its dependencies.
+"Fresh" means the agent starts with only `brief.md`, its plan node file, the `contracts.md` sections of its dependencies, and the plan node's specialist file when it has one.
 Write every plan node so that context is enough.
 
 Always say "plan node" or `nodes/NN-slug.md`, never bare "node", so nobody reads it as Node.js.
@@ -22,6 +22,7 @@ Always say "plan node" or `nodes/NN-slug.md`, never bare "node", so nobody reads
 - **shrink**: a stub, a TODO, a weakened or skipped test, or an unmet acceptance item.
 - **kickback**: a failed review, fence check, leak check or cherry-pick; a new, fresh implementer continues the plan node from the previous `.patch`.
 - **wave**: the set of plan nodes whose dependencies have all merged; they run in parallel.
+- **specialist**: a module of the repo described by `.node-loop/specialists/<name>.md`, with `## Responsibilities` and the `## Owns` paths it may change. A plan node names at most one in its optional last section `## Specialist` (a name, or `none`), only in runs with specialists.
 
 ## Fence syntax
 
@@ -60,3 +61,4 @@ A plan node with any of these smells gets split, merged or rewritten before the 
 - It only makes sense together with another plan node (neither can merge alone and stay green): merge them, or cut a contract plan node both depend on.
 - Its `Consumes:` names an interface no dependency `Exposes:`: add the dependency or the missing contract plan node.
 - An acceptance command or path is absolute or starts with `cd`: rewrite it relative to the repo root, since the implementer runs in its own checkout.
+- Its fence has an entry outside its specialist's `## Owns`: split the plan node per specialist, or set `## Specialist` to `none`.

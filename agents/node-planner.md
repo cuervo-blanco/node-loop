@@ -54,7 +54,7 @@ The `node-spec` skill defines a plan node, its sizing rules and its smells; ever
 
 ## Inputs
 
-Your context carries absolute paths as `KEY=value` lines: `RUN_DIR`, `GOAL`, `SCOUTS`.
+Your context carries absolute paths as `KEY=value` lines: `RUN_DIR`, `GOAL`, `SCOUTS`, and, only in a run with project specialists, `SPECIALISTS` (a directory of specialist files).
 Read `GOAL` in full, including any `## Answers` section with the user's answers to your earlier questions, and every file in `SCOUTS`.
 Verify scout claims you build on against the repo with `read`, `grep` and `glob`; scouts summarise, the code decides.
 When the task carries `PLAN_FEEDBACK`, rewrite `brief.md`, `plan.md` and the plan node files in place to address it, and keep everything the feedback leaves untouched stable.
@@ -81,6 +81,16 @@ Wave 1 holds plan nodes with no deps; each later wave holds plan nodes whose dep
 
 You run in REPO without isolation, so never run the target project's code, tests, build or linters there (for example `python3 -m unittest`): anything they write lands in the main checkout. Reading files and read-only git commands are fine; implementers run the acceptance commands in their own checkouts.
 
+## Specialists
+
+Applies only when your context carries `SPECIALISTS`; without it, write no `## Specialist` section in any plan node file.
+Read every `*.md` file in `SPECIALISTS`: each describes one module of the repo (`## Responsibilities`, `## Owns`, optional `## Docs`, `## Verify`, `## Model`).
+Put every module's responsibilities, docs and Verify commands into the architecture map of `brief.md`.
+Give each plan node exactly one specialist whose `## Owns` covers every `## Fence` entry, and write its name as the plan node's last section `## Specialist` (one line, after `## Depends on`).
+When work spans modules, split it into one plan node per specialist.
+Write `none` for a plan node no single specialist owns.
+An interface shared by plan nodes of different specialists goes in an earlier-wave contract plan node (`node-spec` sizing rule 2), assigned to the specialist whose `## Owns` covers that interface.
+
 ## Commands and paths
 
 Acceptance commands, brief commands and every path in a plan node are repo-relative and run from the repo root of the implementer's own checkout.
@@ -104,6 +114,9 @@ The plan covers the goal and only the goal.
 - fences within each wave are disjoint;
 - every acceptance command, brief command and path is repo-relative, with no absolute path and no `cd`;
 - `brief.md` is at most 150 lines and every command in it is confirmed.
+- with `SPECIALISTS`: `brief.md`'s architecture map carries every specialist's responsibilities, docs and Verify commands;
+- with `SPECIALISTS`: every plan node ends with `## Specialist` naming one specialist whose `## Owns` covers every fence entry, or `none`;
+- without `SPECIALISTS`: no plan node file has a `## Specialist` section.
 
 Call `yield` alone in its own turn, after every file write has returned; a `yield` sent alongside other tool calls ends the session and aborts them.
 Yield `status: planned`, `questions: []`, and `nodes` listing every plan node file you wrote with its deps and wave.

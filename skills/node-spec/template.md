@@ -40,3 +40,8 @@ Exposes: none
 
 <!-- Comma-separated plan node ids, or "none". -->
 none
+
+## Specialist
+
+<!-- Optional, always last. Only in runs whose context carries SPECIALISTS; omit the section otherwise. One line: the name of the one specialist whose `## Owns` covers every `## Fence` entry, or "none" when no single specialist owns the plan node. -->
+none
