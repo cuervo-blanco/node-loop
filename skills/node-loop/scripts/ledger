@@ -32,6 +32,10 @@ keys_for() {
     scout:done) echo "" ;;
     plan:start | plan:approved | plan:revised) echo "" ;;
     plan:done) echo "nodes waves" ;;
+    plan:route) echo "mode min" ;;
+    council:skipped) echo "" ;;
+    node:depth) echo "level min reviewers" ;;
+    node:escalate) echo "round level" ;;
     node:queued) echo "wave deps" ;;
     node:implement) echo "round agent" ;;
     node:review | node:pass | node:blocked) echo "round" ;;
@@ -48,7 +52,7 @@ keys_for() {
 }
 
 # Keys whose values are non-negative integer counts or indices.
-INT_KEYS=" n nodes waves wave round blockers majors findings "
+INT_KEYS=" n nodes waves wave round blockers majors findings reviewers "
 
 [ "$#" -ge 3 ] || usage "expected at least 3 arguments"
 
@@ -111,6 +115,29 @@ while [ "$#" -gt 0 ]; do
       *) usage "verdict must be clean or fix: $value" ;;
     esac
   fi
+  case "$kind:$event:$key" in
+    plan:route:mode | plan:route:min)
+      case "$value" in
+        direct | investigate | plan) ;;
+        *) usage "$key must be direct, investigate or plan: $value" ;;
+      esac
+      ;;
+    node:depth:level | node:depth:min)
+      case "$value" in
+        standard | specialist | council) ;;
+        *) usage "$key must be standard, specialist or council: $value" ;;
+      esac
+      ;;
+    node:escalate:level)
+      case "$value" in
+        specialist | council) ;;
+        *) usage "level must be specialist or council: $value" ;;
+      esac
+      ;;
+    node:depth:reviewers)
+      [ "$value" -ge 1 ] || usage "reviewers must be at least 1: $value"
+      ;;
+  esac
   seen="$seen$key "
   pairs="$pairs $key=$value"
 done

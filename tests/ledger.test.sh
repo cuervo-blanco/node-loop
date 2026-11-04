@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Tests for scripts/ledger: the event grammar, enum checks and exit codes.
+set -euo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+# new_run: print a fresh run dir with an empty ledger.md.
+new_run() {
+  local d
+  d=$(new_tmp)
+  : >"$d/ledger.md"
+  printf '%s\n' "$d"
+}
+
+# ledger_rc <run-dir> <args...>: print the exit code of scripts/ledger.
+ledger_rc() {
+  local rc=0
+  "$SCRIPTS/ledger" "$@" >/dev/null 2>&1 || rc=$?
+  printf '%s\n' "$rc"
+}
+
+last_line() {
+  tail -n 1 "$1/ledger.md"
+}
+
+test_run_start_appends_in_order() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" run start branch=omp/x base=main -- go
+  assert_contains "$(last_line "$d")" ' run start branch=omp/x base=main -- go'
+}
+
+test_queued_and_fail_append() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" 01-a queued wave=1 deps=none
+  "$SCRIPTS/ledger" "$d" 01-a fail round=1 blockers=1 majors=0 -- nope
+  assert_eq 2 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "two lines"
+  assert_contains "$(last_line "$d")" ' 01-a fail round=1 blockers=1 majors=0 -- nope'
+}
+
+test_council_done_enum_and_missing_key() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" council done verdict=clean blockers=0
+  assert_contains "$(last_line "$d")" ' council done verdict=clean blockers=0'
+  assert_eq 2 "$(ledger_rc "$d" council done verdict=maybe blockers=0)" "bad verdict"
+  assert_eq 2 "$(ledger_rc "$d" council done verdict=fix)" "missing blockers"
+}
+
+test_existing_rejections() {
+  local d
+  d=$(new_run)
+  assert_eq 2 "$(ledger_rc "$d" run bogus)" "unknown event"
+  assert_eq 2 "$(ledger_rc "$d" BAD queued wave=1 deps=none)" "bad subject"
+  assert_eq 2 "$(ledger_rc "$d" 01-a fail round=x blockers=0 majors=0)" "non-integer"
+}
+
+test_plan_route_accepts_in_order() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" plan route mode=direct min=direct -- scoped ticket
+  assert_contains "$(last_line "$d")" ' plan route mode=direct min=direct -- scoped ticket'
+  "$SCRIPTS/ledger" "$d" plan route mode=plan min=investigate -- several modules
+  assert_contains "$(last_line "$d")" ' plan route mode=plan min=investigate -- several modules'
+}
+
+test_plan_route_rejects() {
+  local d
+  d=$(new_run)
+  assert_eq 2 "$(ledger_rc "$d" plan route mode=fast min=direct)" "unknown mode"
+  assert_eq 2 "$(ledger_rc "$d" plan route mode=direct min=standard)" "level as min"
+  assert_eq 2 "$(ledger_rc "$d" plan route mode=direct)" "missing min"
+  assert_eq 0 "$(wc -c <"$d/ledger.md" | tr -d ' ')" "nothing written"
+}
+
+test_council_skipped() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" council skipped -- no council-level plan node
+  assert_contains "$(last_line "$d")" ' council skipped -- no council-level plan node'
+  assert_eq 2 "$(ledger_rc "$d" council skipped verdict=clean)" "no keys allowed"
+}
+
+test_depth_accepts_and_rejects() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" 01-a depth level=specialist min=standard reviewers=2
+  assert_contains "$(last_line "$d")" ' 01-a depth level=specialist min=standard reviewers=2'
+  assert_eq 2 "$(ledger_rc "$d" 01-a depth level=standard min=direct reviewers=1)" "route as min"
+  assert_eq 2 "$(ledger_rc "$d" 01-a depth level=fast min=standard reviewers=1)" "unknown level"
+  assert_eq 2 "$(ledger_rc "$d" 01-a depth level=specialist min=standard reviewers=0)" "zero reviewers"
+  assert_eq 2 "$(ledger_rc "$d" 01-a depth level=specialist min=standard reviewers=x)" "non-integer reviewers"
+  assert_eq 2 "$(ledger_rc "$d" 01-a depth level=specialist min=standard)" "missing reviewers"
+}
+
+test_escalate_accepts_and_rejects() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" 01-a escalate round=1 level=council -- token handling
+  assert_contains "$(last_line "$d")" ' 01-a escalate round=1 level=council -- token handling'
+  "$SCRIPTS/ledger" "$d" 01-a escalate round=0 level=specialist -- user asked
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=standard)" "standard rejected"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=none)" "none rejected"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate level=council)" "missing round"
+}
+
+run_tests
