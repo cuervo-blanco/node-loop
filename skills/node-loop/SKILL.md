@@ -1,6 +1,6 @@
 ---
 name: node-loop
-description: exitnode loop - drive a goal through scouts, a planner, isolated implementers per plan node, cross-provider review with kickback, and a model council. Use on `exitnode <goal>`, or to resume a node-loop run.
+description: exitnode loop - drive a goal through a proportional route (direct, investigate or plan), isolated implementers per plan node, cross-provider review at a per-plan-node level with kickback, and a model council only when a plan node needs it. Use on `exitnode <goal>`, or to resume a node-loop run.
 ---
 
 # node-loop orchestrator
@@ -12,7 +12,7 @@ Terms (plan node, fence, creep, shrink, kickback, wave) are defined in `skill://
 ## Ground rules
 
 - **Scripts.** `scripts/<name>` means `<skill dir>/scripts/<name>`, where `<skill dir>` is the `[Skill directory: ...]` path appended to this skill. Use the absolute path in every command.
-- **Run state.** After step 2, every bash call starts with `RUN=<run dir>; source "$RUN/meta.env"`, giving `REPO`, `BASE_BRANCH`, `RUN_BRANCH`, `BASE_SHA`, and `SPECIALISTS` (the run's snapshot of the repo's `.node-loop/specialists/`) only when the repo has one. Run git commands in `REPO` with `RUN_BRANCH` checked out.
+- **Run state.** After step 2, every bash call starts with `RUN=<run dir>; source "$RUN/meta.env"`, giving `REPO`, `BASE_BRANCH`, `RUN_BRANCH`, `BASE_SHA`, `SPECIALISTS` (the run's snapshot of the repo's `.node-loop/specialists/`) only when the repo has one, and `POLICY` (the run's snapshot of `.node-loop/policy.md`) only when the repo has one. Run git commands in `REPO` with `RUN_BRANCH` checked out. Scripts read `POLICY` themselves; pass it to agents only when set.
 - **Ledger.** Every transition is one line written by `scripts/ledger "$RUN" <subject> <event> k=v... [-- text]`, before you act on it. Every key shown in the calls below is required; exit 2 prints the missing or invalid key, so fix the line and rerun until it appends.
 - **Paths only.** An agent's `context` and `task` carry `KEY=value` lines of absolute paths and short values, plus at most one instruction sentence. Agents read the files themselves; scout output, file contents and this conversation stay out of their prompts.
 - **Fresh agents.** Every dispatch is a new agent with a new name. Kickbacks go to a fresh implementer; finished agents are never messaged or revived.
@@ -20,7 +20,7 @@ Terms (plan node, fence, creep, shrink, kickback, wave) are defined in `skill://
 
 ## Progress
 
-- **Todo mirror.** The omp `todo` list mirrors the ledger with phases `Scout`, `Plan`, `Wave 1` ... `Wave N`, `Council`, `Finish`. Each wave phase holds one item per plan node reading `<id>: <state>`, for example `02-auth: review round 2`. When a plan node's state changes, `rm` its old item and `append` the new text to its wave phase; mark `merged` items `done` and `blocked` items `block`. Close a phase with `done` when its ledger work is complete.
+- **Todo mirror.** The omp `todo` list mirrors the ledger with phases `Scout`, `Plan`, `Wave 1` ... `Wave N`, `Council`, `Finish`. Each wave phase holds one item per plan node reading `<id>: <state>`, for example `02-auth: review round 2`. When a plan node's state changes, `rm` its old item and `append` the new text to its wave phase; mark `merged` items `done` and `blocked` items `block`. Close a phase with `done` when its ledger work is complete. A phase the run skips (`Scout` for route `direct`, `Council` after `council skipped`) is dropped with `rm`, or marked `done` with the text `skipped`, as soon as the ledger records the decision.
 - **Status.** While a wave runs, post a three-line status whenever a result arrives or a `wait` returns and five minutes or more have passed since the last one:
 
 ```
@@ -40,34 +40,47 @@ Done when preflight printed `ok`.
 
 ### 2. Start or resume
 
-- **New run:** run `scripts/run-init "<goal>"` in the target repo with the user's goal verbatim; its last output line is the run dir. If it refuses (dirty tree, detached HEAD), show the reason and stop. Build the todo list with `init`: `Scout`, `Plan`, `Council`, `Finish`.
+- **New run:** run `scripts/run-init "<goal>"` in the target repo with the user's goal verbatim; its last output line is the run dir. If it refuses (dirty tree, detached HEAD), show the reason and stop. Build the todo list with `init`: `Scout`, `Plan`, `Council`, `Finish`; phases a route or review level skips are closed as skipped when the decision is made (see Progress).
 - **Resume** (the user says resume, or names a run dir): follow [`resume.md`](resume.md).
 
 Done when `$RUN/meta.env` is sourced, `RUN_BRANCH` is checked out, and the todo list matches the ledger.
 
-### 3. Scouts
+### 3. Route and scout
+
+Pick the route from the goal's uncertainty and dependencies:
+
+- `direct`: an already-scoped ticket (names the change and how to check it, one coherent change, no open question).
+- `investigate`: high uncertainty (unknown cause or approach, or the goal asks a question).
+- `plan`: understood work with several dependent parts or modules.
+
+Run `scripts/policy plan "$RUN" <route>`; it prints `MODE=<max(route, floor)>` and `MIN=<floor>`. Exit 2: show its output and stop. Run `scripts/ledger "$RUN" plan route mode=<MODE> min=<MIN> -- <reason>`, then act on `MODE`:
+
+- `direct`: no scouts. Run no `scout` ledger line and close the `Scout` phase as skipped.
+- `investigate`: dispatch question-answering scouts. Pick two to four areas as below, and give each the task "Answer these open questions for GOAL from <area>: <questions from goal.md>; cite files and commands." instead of mapping.
+- `plan`: dispatch mapping scouts, one per area, with the task "Map <area> for GOAL: relevant files, entry points, conventions, test commands, risks."
 
 Pick two to four areas of the repo the goal touches (`git ls-files` and the top-level layout are enough to choose).
 In a run with `SPECIALISTS`, take the areas from the specialists whose `## Owns` the goal touches: read each `$SPECIALISTS/*.md` Owns list and use one area per touched specialist, merging the smallest when more than four.
 Run `scripts/ledger "$RUN" scout start n=<count>`.
-Dispatch one bundled `scout` agent per area in ONE `task` call, not isolated, with `context` `GOAL=$RUN/goal.md` and `REPO=$REPO`, and per-item `task`: "Map <area> for GOAL: relevant files, entry points, conventions, test commands, risks."
+Dispatch one bundled `scout` agent per area in ONE `task` call, not isolated, with `context` `GOAL=$RUN/goal.md` and `REPO=$REPO`, and the per-item `task` for the mode.
 Scouts are read-only, so land each report without reading it: `cp "agent://<scout id>" "$RUN/scout/<area-slug>.md"` (bash resolves `agent://` paths).
 Run `scripts/ledger "$RUN" scout done` and close the `Scout` phase.
 
-Done when one `scout/*.md` file exists per scout and the ledger shows `scout done`.
+Done when `plan route` is in the ledger and, for `investigate` and `plan`, one `scout/*.md` file exists per scout and the ledger shows `scout done`; for `direct`, no scouts ran.
 
 ### 4. Plan
 
 Run `scripts/ledger "$RUN" plan start`.
-Dispatch `node-planner`, not isolated, with context `RUN_DIR`, `GOAL` (`$RUN/goal.md`), `SCOUTS` (`$RUN/scout`), and `SPECIALISTS` (`$RUN/specialists`) when meta.env sets it.
+Dispatch `node-planner`, not isolated, with context `RUN_DIR`, `GOAL` (`$RUN/goal.md`), `MODE` (the route from step 3), `SCOUTS` (`$RUN/scout`; omitted for `MODE=direct`), `SPECIALISTS` (`$RUN/specialists`) when meta.env sets it, and `POLICY` (`$POLICY`) when meta.env sets it.
 
 - **`needs-input`:** ask the user the `questions` verbatim, append their answers word for word to `goal.md` under `## Answers`, and dispatch a fresh planner with the same context.
-- **`planned`:** in a run with `SPECIALISTS`, first run `scripts/specialists route "$RUN" <id>` for every plan node in `nodes/`. On any exit 1, dispatch a fresh planner with the same context plus `PLAN_FEEDBACK=<the route errors verbatim>` in its task and handle its result as above. Then run `scripts/ledger "$RUN" plan done nodes=<count> waves=<count>`.
+- **`escalate`** (only possible with `MODE=direct`): the planner found open questions that need investigation. Re-run step 3 with route `investigate`: clamp with `scripts/policy plan`, log a new `plan route mode=investigate min=<MIN> -- planner escalated: <first question>`, dispatch the question-answering scouts with the planner's `questions` (append them to `goal.md` under `## Open questions`), then dispatch a fresh planner with `MODE=investigate` and the same context.
+- **`planned`:** if `nodes/` holds zero plan nodes (valid only for `MODE=investigate`, when the findings show no code change is needed), run `scripts/ledger "$RUN" plan done nodes=0 waves=0`, then `plan approved`, close the `Plan` phase, and go straight to step 10, which skips the council; there is no wave. Otherwise resolve every plan node in `nodes/`: run `scripts/policy review "$RUN" <id>`, and in a run with `SPECIALISTS` also `scripts/specialists route "$RUN" <id>`. On any exit 1, dispatch a fresh planner with the same context plus `PLAN_FEEDBACK=<the error output verbatim>` in its task and handle its result as above. Then run `scripts/ledger "$RUN" plan done nodes=<count> waves=<count>`.
 
 Post the `plan.md` path and its plan node table to the user as information, then continue straight to step 5 without waiting for a reply.
 The user steers by interrupting; a run never pauses for plan approval.
 On a change request, run `scripts/ledger "$RUN" plan revised -- <one-line summary>`, dispatch a fresh planner with the same context plus `PLAN_FEEDBACK=<the user's words verbatim>` in its task, and handle its result as above; plan nodes already merged stay merged, and the rest are queued again from the revised plan.
-Once the plan is posted, run `scripts/ledger "$RUN" plan approved` (it marks the plan final for the ledger and forge, no user action involved), then for every plan node `scripts/ledger "$RUN" <id> queued wave=<W> deps=<a,b or ->`, and append one `Wave W` phase per wave with items `<id>: queued`.
+Once the plan is posted, run `scripts/ledger "$RUN" plan approved` (it marks the plan final for the ledger and forge, no user action involved), then for every plan node `scripts/ledger "$RUN" <id> queued wave=<W> deps=<a,b or ->` followed by `scripts/ledger "$RUN" <id> depth level=<LEVEL> min=<MIN> reviewers=<REVIEWERS>` from its `policy review` output, and append one `Wave W` phase per wave with items `<id>: queued`.
 
 Done when the ledger shows `plan approved` and one `queued` line per plan node file in `nodes/`.
 
@@ -96,8 +109,10 @@ Handle each result as it arrives; other plan nodes keep running.
 3. `status: blocked`: run `scripts/ledger "$RUN" <id> blocked round=<K> -- <first concern>`, show the user the concerns, and continue with plan nodes that do not depend on this one.
 4. Shrink: a branch with no commits beyond `BASE` is shrink: run `scripts/ledger "$RUN" <id> fail round=<K> blockers=1 majors=0 -- empty diff` and kick back (step 8) without `PREV_PATCH`; the next implementer reads `REPORT`.
 5. Run `PACKAGE=$(scripts/review-package "$RUN" <id> <K> "$BASE" "$HEAD")` and `scripts/ledger "$RUN" <id> review round=<K>`.
-6. Dispatch `node-reviewer`, not isolated, `name: Rev<NN>r<K>`, with `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`, and `SPECIALIST=<path>` when `scripts/specialists route "$RUN" <id>` printed it. Save its JSON verbatim to `$RUN/reviews/<id>-r<K>.json`.
-7. The verdict is `fail` when any blocker or major exists or `scope.creep` or `scope.shrink` is non-empty, whatever the reviewer wrote. Pass goes to step 7. Fail: run `scripts/ledger "$RUN" <id> fail round=<K> blockers=<count> majors=<count> -- <top claim>` and go to step 8.
+6. Resolve the review: run `scripts/policy review "$RUN" <id>`; exit 1: show its message and stop, since a human must fix the plan node. It prints `LEVEL=`, `MIN=`, `REVIEWERS=` and one `FOCUS=<text>` line per focus. Copy the package once per focus, before any reviewer runs: `cp "$PACKAGE" "$RUN/reviews/<id>-r<K>-f<N>.md"` for N = 1..focuses (the primary reviewer keeps `$PACKAGE`).
+7. Dispatch in ONE `task` call, not isolated: the primary `node-reviewer`, `name: Rev<NN>r<K>`, with `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`, and `SPECIALIST=<path>` when `scripts/specialists route "$RUN" <id>` printed it; plus one focus reviewer per `FOCUS=` line, `name: Rev<NN>r<K>f<N>`, with the same keys except `PACKAGE=$RUN/reviews/<id>-r<K>-f<N>.md`, plus `FOCUS=<text>`. Save the primary JSON verbatim to `$RUN/reviews/<id>-r<K>.json` and each focus JSON to `$RUN/reviews/<id>-r<K>-f<N>.json`. At `LEVEL=standard` there is only the primary reviewer.
+8. Escalation. When any reviewer's `escalate.level` is not `none`, run `scripts/ledger "$RUN" <id> escalate round=<K> level=<level> -- <focus>`, re-run `scripts/policy review "$RUN" <id>`, log `scripts/ledger "$RUN" <id> depth level=<LEVEL> min=<MIN> reviewers=<REVIEWERS>`, and dispatch its focus as one more focus reviewer of this round (next N, same package copy and save rules, `FOCUS=<its focus>`); at most one escalation dispatch per round, so an `escalate` output from that one extra reviewer gets its `escalate` line, `policy review` and `depth` line like any other but no further dispatch this round (its focus joins the next round's reviewers). When the user interrupts to escalate named plan nodes, write the same `escalate` line for each (`round` = its current round, 0 while queued), re-run `policy review` and log `depth`; during implementation the new focus is dispatched with that round's initial reviewers (its `escalate` line precedes the `review` line, so resume does not count it against the escalation slot), for a plan node already in review it takes this round's single escalation slot at once (or, when the slot is used, joins the next round's reviewers), and for a queued plan node it joins the next round. A `council` level also makes step 10 run the council (`scripts/policy council` sees it through the ledger).
+9. The round's verdict is `fail` when, for any reviewer, any blocker or major exists or `scope.creep` or `scope.shrink` is non-empty, whatever the reviewer wrote. Sum blockers and majors across the failing reviewers. Pass goes to step 7. Fail: run `scripts/ledger "$RUN" <id> fail round=<K> blockers=<count> majors=<count> -- <top claim>` and go to step 8.
 
 Done when the plan node has a saved verdict and a `pass` or `fail` path chosen, or a `fence` (check-result) or `blocked` ledger line.
 
@@ -117,7 +132,7 @@ When every plan node of the wave is merged or blocked, close the wave phase and 
 After a `fail` or `fence` at round K:
 
 - K < 4: run `scripts/ledger "$RUN" <id> implement round=<K+1> agent=Impl<NN>r<K+1>` and dispatch a fresh `node-implementer` exactly as in step 5, one item, with `ROUND=<K+1>`, `PREV_PATCH=$RUN/reviews/<id>-r<K>.patch` and the findings key of the kickback, then continue at step 6:
-  - review `fail`: `PREV_VERDICT=$RUN/reviews/<id>-r<K>.json`;
+  - review `fail`: `PREV_VERDICT=<comma-joined paths of every failing verdict>`, that is `$RUN/reviews/<id>-r<K>.json` and each `$RUN/reviews/<id>-r<K>-f<N>.json` whose recomputed verdict failed;
   - `fence` (check-result, leak or fence): `FENCE_VIOLATIONS=<comma-joined paths>`;
   - cherry-pick conflict: `CONFLICT_PATHS=<comma-joined paths>`;
   - empty diff: no findings key and no `PREV_PATCH`; an empty branch after a leak uses `FENCE_VIOLATIONS` instead, with the leaked paths.
@@ -139,26 +154,31 @@ Done when every open item is in `rulings.md` or the user has been asked about it
 
 ### 10. Council
 
-When every plan node is merged, or the user chose to continue past the blocked ones, run the council: dispatch `council-chair`, not isolated, with `RUN_DIR`, `GOAL`, `BRIEF`, `REPO`, `BASE_SHA`, `RUN_BRANCH`, `NEXT_NN` (one above the highest existing plan node number), `LEDGER` (absolute path to `scripts/ledger`), and `SPECIALISTS` (`$RUN/specialists`) when meta.env sets it.
+When every plan node is merged, or the user chose to continue past the blocked ones, or step 4 found zero plan nodes, ask `scripts/policy council "$RUN"`. Exit 1 (a plan node fails `scripts/policy review`): show its message and stop, since the run needs a human.
+
+- `skip` (no plan node resolves to `council`, or there are no plan nodes): run `scripts/ledger "$RUN" council skipped -- <reason>` (for example "no plan node resolved to council" or "no code change needed"), close the `Council` phase as skipped, and go to step 11.
+- `run`: dispatch `council-chair`, not isolated, with `RUN_DIR`, `GOAL`, `BRIEF`, `REPO`, `BASE_SHA`, `RUN_BRANCH`, `NEXT_NN` (one above the highest existing plan node number), `LEDGER` (absolute path to `scripts/ledger`), `SPECIALISTS` (`$RUN/specialists`) when meta.env sets it, and `POLICY` (`$POLICY`) when meta.env sets it.
+
 The chair writes the `council` and `seat-N` ledger lines itself.
 
 - `verdict: clean`: go to step 11.
-- `verdict: fix`: queue each fix plan node with `scripts/ledger "$RUN" <id> queued wave=<next W> deps=<a,b or ->`, append its `Wave W` phase, and run it through steps 5 to 9. When those merge, run the council once more; its verdict is final, and any remaining verified findings go to `report.md`.
+- `verdict: fix`: queue each fix plan node with `scripts/ledger "$RUN" <id> queued wave=<next W> deps=<a,b or ->`, resolve it with `scripts/policy review "$RUN" <id>` and log `depth` as in step 4 (exit 1: stop and ask the user, since no planner is left to correct it), append its `Wave W` phase, and run it through steps 5 to 9. When those merge, run the council once more; its verdict is final, and any remaining verified findings go to `report.md`.
   Before queueing, in a run with `SPECIALISTS`, run `scripts/specialists route "$RUN" <id>` for every fix plan node and dispatch it with the `SPECIALIST` and `model` additions of step 5. Exit 1: stop and ask the user, since no planner is left to correct the fix plan node.
 
-Done when the ledger shows a `council done` line after the last merge, and at most two council runs happened.
+Done when the ledger shows a `council done` line after the last merge (at most two council runs), or a `council skipped` line.
 
 ### 11. Finish
 
 Write `$RUN/report.md` with these sections, appending file-backed ones with `cat "$RUN/<file>" >> "$RUN/report.md"` so their content stays out of your context:
 
-1. `## Result`: goal, `RUN_BRANCH`, `BASE_SHA..RUN_BRANCH`, final council verdict.
-2. `## Plan nodes`: one row per plan node with its specialist (or `none`; in runs without `SPECIALISTS` the column is omitted), rounds used, outcome (merged, ruled, blocked) and commit range.
-3. `## Rulings`: `rulings.md`.
-4. `## Nits`: every nit from the saved `reviews/*.json` verdicts and the last chair JSON's `verified` entries.
-5. `## Parking`: `parking.md`.
-6. `## Cleanup`: the `git branch -D` command for the merged `omp/task/*` branches.
+1. `## Result`: goal, route (the last `plan route` mode), `RUN_BRANCH`, `BASE_SHA..RUN_BRANCH`, final council verdict or `skipped`.
+2. `## Decisions`: the ledger's `plan route`, `depth`, `escalate` and `council skipped|done` lines, copied with `grep -E ' (plan route|depth|escalate|council skipped|council done)( |$)' "$RUN/ledger.md"` or an equivalent that keeps ledger order.
+3. `## Plan nodes`: one row per plan node with its specialist (or `none`; in runs without `SPECIALISTS` the column is omitted), its final review level, rounds used, outcome (merged, ruled, blocked) and commit range.
+4. `## Rulings`: `rulings.md`.
+5. `## Nits`: every nit from the saved `reviews/*.json` verdicts (focus verdicts included) and the last chair JSON's `verified` entries.
+6. `## Parking`: `parking.md`.
+7. `## Cleanup`: the `git branch -D` command for the merged `omp/task/*` branches.
 
 Run `scripts/ledger "$RUN" run done` (or `run blocked -- <reason>` when a plan node stayed blocked), close the `Finish` phase, and give the user the `report.md` path and `RUN_BRANCH`.
 
-Done when `report.md` has all six sections and the ledger's last line is `run done` or `run blocked`.
+Done when `report.md` has all seven sections and the ledger's last line is `run done` or `run blocked`.
