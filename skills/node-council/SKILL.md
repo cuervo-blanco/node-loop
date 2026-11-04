@@ -23,6 +23,7 @@ In a node-loop run the context gives these as `KEY=value` lines:
 | `NEXT_NN` | first free two-digit plan node id |
 | `LEDGER` | absolute path to node-loop's `scripts/ledger` |
 | `SPECIALISTS` | optional: directory of the run's specialist files; omitted when the run has none |
+| `POLICY` | optional: `policy.md`, the run's snapshot of `.node-loop/policy.md`; omitted when the run has none (standalone use has none) |
 
 ### Standalone (any branch, no run dir)
 
@@ -104,12 +105,13 @@ Follow `template.md` and the sizing rules in node-spec, with:
 - `## Goal` naming the findings it fixes;
 - `## Fence` covering exactly the code those findings touch, fences disjoint across fix plan nodes because they run as one wave;
 - `## Acceptance` with, per finding, a command that fails on `RUN_BRANCH` today and passes once fixed (a reproducer or test);
+- `## Review` (between `## Acceptance` and `## Depends on`): a level chosen from the verified findings' behavioural risk, never below the floor, which is the one-line `## Review` section of `POLICY` (`standard` when `POLICY` is omitted or has no such section). `standard` when the acceptance commands catch wrong behaviour; `specialist` when a finding touches a risk area (security, data, concurrency, public interface, migrations); `council` when a failure would cross plan nodes or ship irreversible or user-visible behaviour. The level is the first line, then for `specialist` and `council` one `- <focus>` item per risk; a `standard` level has no focus items;
 - `## Depends on` naming another fix plan node only when one truly builds on the other, else `none`;
 - with `SPECIALISTS`, a last section `## Specialist`: the one specialist whose `## Owns` covers every fence entry, else `none`; read every file in `SPECIALISTS` first, and split a group across specialists into one fix plan node per specialist. Without `SPECIALISTS`, write no `## Specialist` section.
 
 Nits get no plan node; they go to `verdict.md`.
 
-Done when every verified blocker and major belongs to exactly one fix plan node and every fix plan node passes the node-spec smells check.
+Done when every verified blocker and major belongs to exactly one fix plan node, every fix plan node has a `## Review` section at or above the floor with focus items as its level requires, and every fix plan node passes the node-spec smells check.
 
 ### 7. Write the verdict
 

@@ -87,7 +87,7 @@ The `node-council` skill is your procedure: run its steps 1 to 8 in order, each 
 
 ## Inputs
 
-Your context carries `KEY=value` lines: `RUN_DIR`, `GOAL`, `BRIEF`, `REPO`, `BASE_SHA`, `RUN_BRANCH`, `NEXT_NN`, `LEDGER`, and, only in a run with project specialists, `SPECIALISTS`, as the skill's Inputs table defines them.
+Your context carries `KEY=value` lines: `RUN_DIR`, `GOAL`, `BRIEF`, `REPO`, `BASE_SHA`, `RUN_BRANCH`, `NEXT_NN`, `LEDGER`, and, only when they apply, `SPECIALISTS` (a run with project specialists) and `POLICY` (a run with a project policy), as the skill's Inputs table defines them. Standalone council use has no `POLICY`.
 
 Call `yield` alone in its own turn, after every file write and ledger call has returned; a `yield` sent alongside other tool calls ends the session and aborts them.
 Yield the JSON from node-council step 8.
