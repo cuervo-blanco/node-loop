@@ -26,6 +26,18 @@ test_change_inside_fence_passes() {
   assert_eq "" "$out" "output"
 }
 
+# The `## Specialist` block of skills/node-spec/template.md, kept verbatim, must not stop a run without specialists.
+test_template_specialist_block_passes_without_config() {
+  local rc=0 out tpl="$(dirname "${BASH_SOURCE[0]}")/../skills/node-spec/template.md"
+  setup_case src/a.txt
+  printf '\n' >>"$run_dir/nodes/01-x.md"
+  awk '/^## Specialist/ { on = 1 } on' "$tpl" >>"$run_dir/nodes/01-x.md"
+  grep -q '^<!--' "$run_dir/nodes/01-x.md" || fail "template block not copied"
+  out=$("$SCRIPTS/check-result" "$run_dir" 01-x 1 "$base" "$head" 2>&1) || rc=$?
+  assert_eq 0 "$rc" "exit code"
+  assert_eq "" "$out" "output"
+}
+
 test_change_outside_fence_kicks_back() {
   local rc=0 out
   setup_case docs/b.txt

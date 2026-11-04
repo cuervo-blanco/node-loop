@@ -88,7 +88,7 @@ Sections are parsed as in `fence-check`: a section is the lines after `## <Headi
 
 - `specialists check <specialists-dir> <repo-root>`: validates every `*.md`. Prints one `<file name>: <problem>` line per problem. Exit 0 and silent when valid, 1 on problems, 2 on usage (directory missing, wrong arguments).
 - `specialists models <specialists-dir>`: prints `<name> <model>` for each specialist that has a `## Model`, sorted by name. Exit 0; 2 on usage.
-- `specialists route <run-dir> <node-id>`: reads the plan node's `## Specialist` section (first non-blank line, backticks stripped). Missing section or `none`: prints nothing, exit 0. A name: prints `SPECIALIST=<abs path of $SPECIALISTS/<name>.md>` and, when that file has a `## Model`, `MODEL=<model>`; exit 0. Unknown name, or a name in a run whose meta.env has no `SPECIALISTS`: message on stderr, exit 1. Usage, bad node id or missing node file: exit 2.
+- `specialists route <run-dir> <node-id>`: reads the plan node's `## Specialist` section (first non-blank line outside HTML comments, one-line or multi-line; backticks stripped). Missing section or `none`: prints nothing, exit 0. A name: prints `SPECIALIST=<abs path of $SPECIALISTS/<name>.md>` and, when that file has a `## Model`, `MODEL=<model>`; exit 0. Unknown name, or a name in a run whose meta.env has no `SPECIALISTS`: message on stderr, exit 1. Usage, bad node id or missing node file: exit 2.
 
 ### Preflight problems
 

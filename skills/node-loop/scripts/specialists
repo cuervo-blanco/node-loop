@@ -35,14 +35,34 @@ section() {
   ' "$1"
 }
 
-# first_line <file> <heading>: first non-blank line of a section, trimmed, backticks stripped.
+# first_line <file> <heading>: first non-blank line of a section outside HTML comments, trimmed, backticks stripped.
+# Comments (one-line or spanning lines) are removed first: skills/node-spec/template.md opens `## Specialist` with one,
+# and it must not be read as the specialist name.
 first_line() {
   section "$1" "$2" | awk '
-    /[^[:space:]]/ {
-      gsub(/`/, "")
-      sub(/^[[:space:]]+/, "")
-      sub(/[[:space:]]+$/, "")
-      print
+    {
+      line = $0
+      out = ""
+      while (line != "") {
+        if (incomment) {
+          i = index(line, "-->")
+          if (!i) break
+          line = substr(line, i + 3)
+          incomment = 0
+        } else {
+          i = index(line, "<!--")
+          if (!i) { out = out line; break }
+          out = out substr(line, 1, i - 1)
+          line = substr(line, i + 4)
+          incomment = 1
+        }
+      }
+    }
+    out ~ /[^[:space:]]/ {
+      gsub(/`/, "", out)
+      sub(/^[[:space:]]+/, "", out)
+      sub(/[[:space:]]+$/, "", out)
+      print out
       exit
     }
   '

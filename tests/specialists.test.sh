@@ -602,6 +602,19 @@ test_route_none_prints_nothing() {
   assert_eq "" "$out" "output"
 }
 
+test_route_skips_one_line_comment() {
+  setup_run "" "$(printf '\n## Specialist\n\n<!-- note -->\nnone\n')"
+  route_rc 0
+  assert_eq "" "$out" "output"
+}
+
+test_route_skips_multi_line_comment() {
+  setup_run "" "$(printf '\n## Specialist\n\n<!--\nmulti\n-->\nfull\n')"
+  printf 'SPECIALISTS=%q\n' "$snap" >"$run_dir/meta.env"
+  route_rc 0
+  assert_contains "$out" "SPECIALIST=$snap/full.md"
+}
+
 test_route_named_with_model() {
   setup_run "" "$(printf '\n## Specialist\n\n`full`\n')"
   printf 'SPECIALISTS=%q\n' "$snap" >"$run_dir/meta.env"
