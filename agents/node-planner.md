@@ -1,6 +1,6 @@
 ---
 name: node-planner
-description: Turn a node-loop goal and scout notes into brief.md, plan.md and fenced plan node files ready for parallel implementation.
+description: Turn a node-loop goal and scout notes (when the route has scouts) into brief.md, plan.md and fenced plan node files ready for parallel implementation.
 model: "@node-plan"
 thinking-level: high
 autoloadSkills:
@@ -22,7 +22,7 @@ output:
   properties:
     status:
       type: string
-      enum: [planned, needs-input]
+      enum: [planned, needs-input, escalate]
     questions:
       type: array
       items:
@@ -54,10 +54,18 @@ The `node-spec` skill defines a plan node, its sizing rules and its smells; ever
 
 ## Inputs
 
-Your context carries absolute paths as `KEY=value` lines: `RUN_DIR`, `GOAL`, `SCOUTS`, and, only in a run with project specialists, `SPECIALISTS` (a directory of specialist files).
-Read `GOAL` in full, including any `## Answers` section with the user's answers to your earlier questions, and every file in `SCOUTS`.
+Your context carries absolute paths and short values as `KEY=value` lines: `RUN_DIR`, `GOAL`, `MODE`, `SCOUTS` (omitted under `MODE=direct`), `POLICY` (only when the project has a policy file) and, only in a run with project specialists, `SPECIALISTS` (a directory of specialist files).
+Read `GOAL` in full, including any `## Answers` section with the user's answers to your earlier questions, and every file in `SCOUTS` when it is present.
 Verify scout claims you build on against the repo with `read`, `grep` and `glob`; scouts summarise, the code decides.
 When the task carries `PLAN_FEEDBACK`, rewrite `brief.md`, `plan.md` and the plan node files in place to address it, and keep everything the feedback leaves untouched stable.
+
+## Modes
+
+Your context carries `MODE`, one of `direct`, `investigate`, `plan` (ordered `direct < investigate < plan`); follow the one you are given and state it in `plan.md`.
+
+- `MODE=direct`: the ticket is already scoped. There are no scouts. Write `brief.md`, `plan.md` and one plan node (more only when the `node-spec` sizing rules force a split). When an open question needs investigation before the work can be planned, write no plan node and yield `status: escalate` with each open question in `questions` and `nodes: []`; never yield `escalate` under another mode.
+- `MODE=investigate`: the goal has an unknown cause or approach. Read the scout answers, then write a `## Findings` section in `plan.md` that answers the open questions with evidence, and write zero or more plan nodes. Write zero plan nodes only when the findings show no code change is needed, and then yield `status: planned` with `nodes: []`; with a code change, plan it as in `plan`.
+- `MODE=plan`: decompose into waves as described below, with at least one plan node.
 
 ## Outputs
 
@@ -69,7 +77,7 @@ Write these files in `RUN_DIR`:
    - an architecture map: the directories and modules this goal touches and how they connect.
 2. `nodes/NN-slug.md`, one per plan node, exact headings from `node-spec`.
    Every acceptance item ends in a command that proves it.
-3. `plan.md`: the goal restated in your own words, a table of plan nodes (id, one-line goal, deps, wave), the waves, and the risks with how the plan contains each.
+3. `plan.md`: the goal restated in your own words, the route (`MODE`), a table of plan nodes (id, one-line goal, deps, wave, review level), the waves, and the risks with how the plan contains each; under `MODE=investigate` also `## Findings`.
 
 ## Fences and waves
 
@@ -102,6 +110,19 @@ Acceptance commands that need scratch files use `mktemp` or a repo-relative path
 When the goal leaves a decision open that changes the plan (behaviour, public interface, data shape, which of two readings the user meant), ask instead of guessing.
 Yield `status: needs-input` with one concrete question per open decision and `nodes: []`; the orchestrator returns with answers.
 
+## Review levels
+
+Every plan node file you write has a `## Review` section after `## Acceptance` and before `## Depends on`: the first non-blank line is the level (`standard`, `specialist` or `council`, ordered `standard < specialist < council`), and each `- <focus>` item names one thing an extra reviewer checks.
+Pick the level by behavioural risk:
+
+- `standard` when the acceptance commands catch wrong behaviour; write no focus items.
+- `specialist` when the change touches a risk area (security, data, concurrency, public interface, migrations); name that area as a focus item.
+- `council` when a failure would cross plan nodes or ship irreversible or user-visible behaviour; write at least one focus item.
+
+A `standard` level with focus items, or `specialist`/`council` without a focus item, is an error.
+When your context carries `POLICY`, read it: its `## Review` line is the floor, and no plan node's level is lower than the floor (a floor of `specialist` makes every plan node at least `specialist`, with a focus).
+State the level of each plan node in the `plan.md` table.
+
 ## Parking
 
 Ideas outside the goal, however good, go to `RUN_DIR/parking.md`, appended with `cat >> <RUN_DIR>/parking.md` (the absolute path from your context), one line each prefixed `planner:`.
@@ -109,14 +130,18 @@ The plan covers the goal and only the goal.
 
 ## Done when
 
-- every requirement in `goal.md` maps to at least one plan node acceptance item;
+- every requirement in `goal.md` maps to at least one plan node acceptance item (under `MODE=investigate` with `nodes: []`, to an answer in `## Findings` instead);
 - every plan node passes the `node-spec` sizing rules and smell list;
 - fences within each wave are disjoint;
 - every acceptance command, brief command and path is repo-relative, with no absolute path and no `cd`;
 - `brief.md` is at most 150 lines and every command in it is confirmed.
 - with `SPECIALISTS`: `brief.md`'s architecture map carries every specialist's responsibilities, docs and Verify commands;
 - with `SPECIALISTS`: every plan node ends with `## Specialist` naming one specialist whose `## Owns` covers every fence entry, or `none`;
-- without `SPECIALISTS`: no plan node file has a `## Specialist` section.
+- without `SPECIALISTS`: no plan node file has a `## Specialist` section;
+- every plan node file has a `## Review` section whose level is no lower than the `POLICY` floor (when given) and that carries at least one `- <focus>` item for `specialist` and `council`;
+- `plan.md` states the route and gives each plan node's review level in its table;
+- under `MODE=investigate`, `plan.md` has a `## Findings` section.
 
 Call `yield` alone in its own turn, after every file write has returned; a `yield` sent alongside other tool calls ends the session and aborts them.
-Yield `status: planned`, `questions: []`, and `nodes` listing every plan node file you wrote with its deps and wave.
+Yield `status: planned`, `questions: []`, and `nodes` listing every plan node file you wrote with its deps and wave (`nodes: []` only under `MODE=investigate` when the findings show no code change is needed).
+Under `MODE=direct`, yield `status: escalate` instead when the ticket needs investigation, as described in "Modes".
