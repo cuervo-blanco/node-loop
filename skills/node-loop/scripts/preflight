@@ -7,8 +7,12 @@
 # A missing role makes omp fall back to the parent model, an unresolvable id fails mid-run, and a missing
 # identity makes every implementer commit fail, so all three stop here.
 # modelRoles prints as one-line JSON; it is parsed with grep/sed to avoid a jq dependency.
+# When the repo has .node-loop/specialists/*.md it also validates them and, for specialists with a `## Model`,
+# the omp settings per-call models need (docs/CONTRACT.md "Project configuration"); without config nothing changes.
 # Prints `ok` and exits 0, or prints each problem plus its fix and exits 1.
 set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Roles every node-loop agent references via `model: "@<role>"`.
 ROLES="node-plan node-implement node-review node-chair council-seat-1 council-seat-2 council-seat-3"
@@ -17,6 +21,9 @@ ROLES="node-plan node-implement node-review node-chair council-seat-1 council-se
 ISOLATION="task.isolation.enabled=true task.isolation.merge=branch task.isolation.apply=false"
 
 problems=0
+# -1 until the catalog is read; the specialist checks read it themselves when modelRoles was unreadable.
+catalog=""
+catalog_ok=-1
 
 problem() {
   printf '%s\n' "$1"
@@ -82,12 +89,92 @@ if [ -z "$git_name" ] || [ -z "$git_email" ]; then
   problem "git identity missing in this repo (user.name='${git_name}', user.email='${git_email}')"
 fi
 
+# Project configuration: present when the repo root's .node-loop/specialists/ holds a *.md.
+spec_problem=0
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+spec_dir="$repo_root/.node-loop/specialists"
+spec_files=""
+for f in "$spec_dir"/*.md; do
+  if [ -f "$f" ]; then spec_files="$f"; fi
+done
+if [ -n "$spec_files" ]; then
+  spec_problem_line() {
+    problem "$1"
+    spec_problem=1
+  }
+  check_rc=0
+  check_out=$("$SCRIPT_DIR/specialists" check "$spec_dir" "$repo_root" 2>&1) || check_rc=$?
+  if [ "$check_rc" -eq 2 ]; then
+    spec_problem_line "specialist config invalid: specialists check failed: $check_out"
+  elif [ -n "$check_out" ]; then
+    while IFS= read -r line; do
+      spec_problem_line "specialist config invalid: $line"
+    done <<EOF
+$check_out
+EOF
+  fi
+
+  models_out=$("$SCRIPT_DIR/specialists" models "$spec_dir" 2>/dev/null || true)
+  if [ -n "$models_out" ]; then
+    if got=$(omp config get task.perCallModel 2>/dev/null); then
+      got=$(printf '%s' "$got" | tr -d '[:space:]')
+      if [ "$got" != "on" ]; then
+        spec_problem_line "task.perCallModel is '$got', expected 'on'"
+      fi
+    else
+      spec_problem_line "task.perCallModel is not readable (omp config get task.perCallModel failed)"
+    fi
+    overrides=$(omp config get task.agentModelOverrides 2>/dev/null || true)
+    case "$overrides" in
+      *'"node-implementer"'*) spec_problem_line "task.agentModelOverrides sets node-implementer" ;;
+    esac
+    allow=$(omp config get task.perCallModelAllow 2>/dev/null || true)
+
+    # The role values (suffix stripped) are the selectors omp grants to per-call models.
+    granted=$(printf '%s' "${roles_json:-$(omp config get modelRoles 2>/dev/null || true)}" \
+      | grep -o '"[^"]*"[[:space:]]*:[[:space:]]*"[^"]*"' \
+      | sed -e 's/^"[^"]*"[[:space:]]*:[[:space:]]*"//' -e 's/"$//' \
+      | sed -E -e 's/:(off|minimal|low|medium|high|xhigh|max|auto)$//' || true)
+    if [ "$catalog_ok" -eq -1 ]; then
+      if catalog=$(omp models --json 2>/dev/null); then catalog_ok=1; else catalog_ok=0; fi
+    fi
+
+    while IFS= read -r line; do
+      name=${line%% *}
+      model=${line#* }
+      selector=$(printf '%s' "$model" | sed -E -e 's/:(off|minimal|low|medium|high|xhigh|max|auto)$//')
+      if [ "$catalog_ok" -eq 1 ]; then
+        case "$catalog" in
+          *"\"selector\":\"$selector\""*) ;;
+          *) spec_problem_line "specialist model unresolved: $name = $model" ;;
+        esac
+      fi
+      if ! printf '%s\n' "$granted" | grep -qxF -- "$selector"; then
+        spec_problem_line "specialist model not granted: $name = $model"
+      fi
+      case "$allow" in
+        *'"'*)
+          case "$allow" in
+            *"\"$selector\""*) ;;
+            *) spec_problem_line "specialist model not allowed: $name = $model" ;;
+          esac
+          ;;
+      esac
+    done <<EOF
+$models_out
+EOF
+  fi
+fi
+
 if [ "$problems" -gt 0 ]; then
   if [ "$omp_problems" -gt 0 ]; then
     printf '%s\n' "Run: exitnode setup"
   fi
   if [ "$git_problem" -eq 1 ]; then
     printf '%s\n' "Fix: set user.name and user.email in this repo (git config user.name '...' && git config user.email '...')"
+  fi
+  if [ "$spec_problem" -eq 1 ]; then
+    printf '%s\n' "Fix: edit .node-loop/specialists/ or the omp settings named above (README \"Project configuration\")"
   fi
   exit 1
 fi
