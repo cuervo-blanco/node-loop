@@ -88,6 +88,8 @@ Measure your first run before you budget for more.
 Agents run shell commands with your permissions, and the acceptance commands the planner writes run unattended.
 Commit anything you cannot lose before a run.
 Read `plan.md` first when the goal touches deployment, credentials or data.
+Verify commands in `.node-loop/specialists/` run unattended, like acceptance commands, with your permissions from the repo root.
+Review them as you would a CI script before you commit them.
 
 ## What setup changes
 
@@ -106,6 +108,73 @@ omp config reset task.isolation.apply
 ```
 
 Then delete the `node-*` and `council-seat-*` lines under `modelRoles` in `~/.omp/agent/config.yml`.
+
+## Project configuration
+
+Optional.
+You can tell node-loop how your repo is divided into modules by committing one file per module in your repo:
+
+```
+.node-loop/specialists/<name>.md
+```
+
+`<name>` is lowercase letters, digits and hyphens, for example `billing`.
+A specialist is the implementer for one module: it gets the module's description, its docs and its own checks.
+Commit the files; an untracked file makes the run refuse a dirty working tree.
+
+Example, `.node-loop/specialists/billing.md`:
+
+```markdown
+# billing: invoices and payment provider calls
+
+## Responsibilities
+
+Creates invoices and talks to the payment provider.
+Amounts are integer cents; never use floats.
+
+## Owns
+
+- `src/billing/`
+- `tests/billing.test.ts`
+
+## Docs
+
+- `docs/billing.md`
+
+## Verify
+
+- `npm test -- billing`
+
+## Model
+
+anthropic/claude-sonnet-5-5
+```
+
+The first line is `# <name>: <one-line summary>`.
+Then only these headings, each at most once:
+
+- `## Responsibilities` (required): what the module does and the rules it keeps.
+- `## Owns` (required): one `- ` item per path the specialist may change: a file, a directory ending in `/`, or a pattern where `*` also matches `/`.
+- `## Docs` (optional): repo paths of docs to read first; each must exist.
+- `## Verify` (optional): one backticked command per item, run from the repo root.
+- `## Model` (optional): `provider/model-id`, optionally `:level`, for this specialist's implementers.
+
+How a run uses it:
+
+- The run copies the files once at the start. Edits to them during the run do not change that run.
+- The planner gives each plan node one specialist, or none. A plan node with none runs exactly as without configuration.
+- The implementer and reviewer of that plan node get the specialist file as focused context, and the planner and council chair get all of them.
+- After the implementer finishes, every changed path must also match the specialist's `## Owns`, on top of the plan node's own fence. A stray path sends the plan node back.
+- The `## Verify` commands are run as part of checking the plan node.
+
+Model assignments use omp's per-call model, which needs three things:
+
+- `omp config set task.perCallModel on`. It defaults to `off`.
+- The model must be a value of one of your `modelRoles` entries (see "Models"). If `task.perCallModelAllow` is not empty, it must also be listed there.
+- `task.agentModelOverrides` must not set `node-implementer`.
+
+Preflight checks all of this and names what to fix (see Troubleshooting).
+Without `.node-loop/specialists/` (or with no `.md` file in it), nothing changes: runs behave exactly as before.
 
 ## Models
 
@@ -139,6 +208,12 @@ Setup warns when the reviewer and implementer share a provider, or when council 
 | Preflight: `model role missing` | Run `exitnode setup`. |
 | Preflight: `model role unresolved` | omp does not list that model for you (not signed in, or a typo). Run `exitnode setup` and pick from the list. |
 | Preflight: `task.isolation.* is ...` | Run `exitnode setup`. If it still fails, a project config is overriding the global one. |
+| Preflight: `specialist config invalid: ...` | A file in `.node-loop/specialists/` breaks the format. The text after the file name says what. See "Project configuration". |
+| Preflight: `specialist model unresolved: ...` | omp does not list the model in that specialist's `## Model`. Check the spelling and that you are signed in to the provider. |
+| Preflight: `specialist model not granted: ...` | The model is not the value of any `modelRoles` entry. Set a role to that model, for example with `exitnode setup`, or change the specialist's `## Model`. |
+| Preflight: `specialist model not allowed: ...` | `task.perCallModelAllow` is not empty and lacks that model. Add it, or empty the list. |
+| Preflight: `task.perCallModel is ...` | A specialist has a `## Model`, so run `omp config set task.perCallModel on`. |
+| Preflight: `task.agentModelOverrides sets node-implementer` | That override conflicts with per-specialist models. Remove it with `omp config reset task.agentModelOverrides`, or remove the `## Model` lines. |
 | Preflight: `git identity missing` | The target repo has no `user.name` or `user.email`. Run `git config user.name '<name>'` and `git config user.email '<email>'` in that repo. |
 | Run refuses: dirty working tree | Commit or stash, including untracked files. |
 | Run refuses: detached HEAD | `git switch <branch>` first. |
@@ -155,6 +230,9 @@ Remove any secrets first.
 
 [`docs/CONTRACT.md`](docs/CONTRACT.md) is the source of truth for names, file layout, agent schemas, the ledger grammar and the loop's steps.
 Skills live in `skills/`, agents in `agents/`, the keyword hook, setup and forge view in `extensions/node-loop/`.
+
+Run the tests with `bash tests/run`, or one file with `bash tests/run tests/<name>.test.sh`.
+They need only bash and git; `omp` is replaced by a stub, so they never touch `~/.omp` or your git config.
 
 ## License
 
