@@ -1,36 +1,44 @@
 #!/usr/bin/env bash
-# fence-check: list changed paths that fall outside a plan node's fence.
+# fence-check: list changed paths that fall outside the entries of a markdown section.
 #
-# Usage: fence-check <node-file> <base> <head>   (run inside the repo)
-# Fence entries are the list items under `## Fence` up to the next `## ` heading;
+# Usage: fence-check <node-file> <base> <head> [heading]   (run inside the repo)
+# <heading> names the section to read and defaults to `Fence`; check-result passes `Owns` with a
+# specialist file, so a specialist's `## Owns` list gets exactly the plan node fence semantics.
+# Entries are the list items under `## <heading>` up to the next `## ` heading;
 # the first whitespace-separated token after `- ` is the entry, with backticks stripped.
 # Entry semantics (docs/CONTRACT.md "Plan node file"):
 #   trailing `/`            directory prefix, matches everything below
 #   contains * ? or [       bash pattern; * also matches /
 #   anything else           exact path
 # Changed paths come from `git diff --no-renames`, so a rename contributes both its old and new path.
-# Prints each violating path, one per line. Exit 0 clean, 1 on violations, 2 on usage or input errors.
+# Prints each violating path, one per line. Exit 0 clean, 1 on violations, 2 on usage or input errors
+# (a missing `## <heading>` section is an input error).
 set -euo pipefail
 
 usage() {
   printf 'fence-check: %s\n' "$1" >&2
-  printf '%s\n' "usage: fence-check <node-file> <base> <head>" >&2
+  printf '%s\n' "usage: fence-check <node-file> <base> <head> [heading]" >&2
   exit 2
 }
 
-[ "$#" -eq 3 ] || usage "expected 3 arguments"
+[ "$#" -eq 3 ] || [ "$#" -eq 4 ] || usage "expected 3 or 4 arguments"
 node_file=$1
 base=$2
 head=$3
+heading=${4:-Fence}
 
 [ -f "$node_file" ] || usage "node file not found: $node_file"
-grep -q '^## Fence[[:space:]]*$' "$node_file" || usage "no '## Fence' section in $node_file"
+# Heading text is matched literally by awk string comparison, so a heading with regex characters is safe.
+awk -v want="## $heading" '
+  { line = $0; sub(/[[:space:]]+$/, "", line); if (line == want) found = 1 }
+  END { exit !found }
+' "$node_file" || usage "no '## $heading' section in $node_file"
 git rev-parse -q --verify "$base^{commit}" >/dev/null || usage "unknown base revision: $base"
 git rev-parse -q --verify "$head^{commit}" >/dev/null || usage "unknown head revision: $head"
 
 # Newline-separated fence entries.
-fence=$(awk '
-  /^## / { inside = ($0 ~ /^## Fence[[:space:]]*$/); next }
+fence=$(awk -v want="## $heading" '
+  /^## / { line = $0; sub(/[[:space:]]+$/, "", line); inside = (line == want); next }
   inside && /^[[:space:]]*- / {
     sub(/^[[:space:]]*- [[:space:]]*/, "")
     gsub(/`/, "")

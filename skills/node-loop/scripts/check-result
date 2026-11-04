@@ -2,12 +2,15 @@
 # check-result: the gates every implementer result passes before review, in one call.
 #
 # Usage: check-result <run-dir> <node-id> <round> <base> <head>
-# Order: leak-check (REPO must hold no implementer writes), then fence-check on <base>..<head>.
+# Order: leak-check (REPO must hold no implementer writes), then fence-check on <base>..<head>;
+#        when `specialists route` prints SPECIALIST=<file>, also fence-check of that file's `## Owns`.
+# Both checks feed one kickback: the sorted, de-duplicated union of their violating paths.
+# A plan node without a specialist goes through the fence check alone.
 # Exit 0: clean, go on to review.
 # Exit 1: violation, kick back. Prints the violating paths, one per line. This script has already
 #         written the `fence` ledger line and captured reviews/<id>-r<round>.patch; a leak was stashed
 #         out of REPO by leak-check. The orchestrator dispatches the next implementer with FENCE_VIOLATIONS.
-# Exit 2: usage or input error, or a leak that could not be stashed; the orchestrator stops.
+# Exit 2: usage or input error, a failed `specialists route` (unknown specialist), or a leak that could not be stashed; the orchestrator stops.
 # Violations kick back even when the implementer reported status blocked, because a blocked
 # implementer can still have written outside its fence or into REPO.
 set -euo pipefail
@@ -65,7 +68,24 @@ esac
 fence_rc=0
 violations=$(cd "$REPO" && "$SCRIPT_DIR/fence-check" "$run_dir/nodes/$node_id.md" "$base" "$head") || fence_rc=$?
 case "$fence_rc" in
-  0) exit 0 ;;
-  1) kick_back "$violations" ;;
+  0 | 1) ;;
   *) exit 2 ;;
 esac
+
+route_rc=0
+route=$("$SCRIPT_DIR/specialists" route "$run_dir" "$node_id") || route_rc=$?
+[ "$route_rc" -eq 0 ] || exit 2
+specialist_file=$(printf '%s\n' "$route" | sed -n 's/^SPECIALIST=//p')
+
+owns_rc=0
+owns_violations=""
+if [ -n "$specialist_file" ]; then
+  owns_violations=$(cd "$REPO" && "$SCRIPT_DIR/fence-check" "$specialist_file" "$base" "$head" Owns) || owns_rc=$?
+  case "$owns_rc" in
+    0 | 1) ;;
+    *) exit 2 ;;
+  esac
+fi
+
+[ "$fence_rc" -ne 0 ] || [ "$owns_rc" -ne 0 ] || exit 0
+kick_back "$(printf '%s\n%s\n' "$violations" "$owns_violations" | grep . | LC_ALL=C sort -u)"
