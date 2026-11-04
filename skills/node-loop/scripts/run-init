@@ -8,6 +8,9 @@
 # creates RUN_BRANCH=node-loop/<run-id> from HEAD and checks it out,
 # writes goal.md, meta.env and the empty append-only files, then logs `run start` via ./ledger.
 # meta.env values are shell-quoted with printf %q so it can be sourced; plain paths stay unquoted.
+# When the repo's .node-loop/specialists/ holds *.md files, they are copied to <run-dir>/specialists/
+# and meta.env gains SPECIALISTS=<that dir>, so later edits to the repo's config cannot change the run's routing.
+# Without such files nothing is created or added. The files are not validated here (specialists check does that).
 # The last output line is the absolute run dir path.
 set -euo pipefail
 
@@ -68,6 +71,20 @@ printf '%s\n' "$goal" >"$run_dir/goal.md"
   printf 'RUN_BRANCH=%q\n' "$run_branch"
   printf 'BASE_SHA=%q\n' "$base_sha"
 } >"$run_dir/meta.env"
+
+# Snapshot of the repo's specialists; the tree is clean, so the working files equal the committed ones.
+has_specialists=0
+for f in "$repo/.node-loop/specialists/"*.md; do
+  [ -f "$f" ] || continue
+  if [ "$has_specialists" -eq 0 ]; then
+    mkdir "$run_dir/specialists"
+    has_specialists=1
+  fi
+  cp "$f" "$run_dir/specialists/"
+done
+if [ "$has_specialists" -eq 1 ]; then
+  printf 'SPECIALISTS=%q\n' "$run_dir/specialists" >>"$run_dir/meta.env"
+fi
 : >"$run_dir/contracts.md"
 : >"$run_dir/parking.md"
 : >"$run_dir/rulings.md"

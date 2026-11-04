@@ -29,4 +29,41 @@ test_untracked_file_is_dirty() {
   assert_contains "$out" "dirty"
 }
 
+# commit_specialists <repo> <file>...: write and commit files under .node-loop/specialists/.
+commit_specialists() {
+  local repo=$1 f
+  shift
+  mkdir -p "$repo/.node-loop/specialists"
+  for f in "$@"; do
+    printf '# %s: summary\n\n## Responsibilities\n\nDoes things.\n' "${f%.*}" >"$repo/.node-loop/specialists/$f"
+  done
+  git -C "$repo" add .node-loop
+  git -C "$repo" commit -q -m "add specialists"
+}
+
+test_specialists_are_snapshotted() {
+  local repo home run_dir SPECIALISTS=""
+  repo=$(make_repo)
+  home=$(new_tmp)
+  commit_specialists "$repo" alpha.md beta.md
+  run_dir=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Add a thing" | tail -n 1)
+  cmp "$repo/.node-loop/specialists/alpha.md" "$run_dir/specialists/alpha.md" || fail "alpha.md differs"
+  cmp "$repo/.node-loop/specialists/beta.md" "$run_dir/specialists/beta.md" || fail "beta.md differs"
+  assert_eq "alpha.md
+beta.md" "$(ls "$run_dir/specialists")" "snapshot contents"
+  # shellcheck disable=SC1091
+  . "$run_dir/meta.env"
+  assert_eq "$run_dir/specialists" "$SPECIALISTS" "SPECIALISTS"
+}
+
+test_dir_without_markdown_is_absent_config() {
+  local repo home run_dir
+  repo=$(make_repo)
+  home=$(new_tmp)
+  commit_specialists "$repo" notes.txt
+  run_dir=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Add a thing" | tail -n 1)
+  [ ! -e "$run_dir/specialists" ] || fail "specialists/ must not exist without *.md"
+  assert_not_contains "$(cat "$run_dir/meta.env")" "SPECIALISTS"
+}
+
 run_tests
