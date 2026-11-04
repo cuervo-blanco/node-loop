@@ -82,6 +82,61 @@ test_symlinked_invalid_specialist() {
   assert_contains "$out" "specialist config invalid: api.md: "
 }
 
+test_valid_policy_is_ok() {
+  state=$(new_tmp)
+  stub_omp "$state"
+  repo=$(make_repo)
+  mkdir -p "$repo/.node-loop"
+  printf 'Free text.\n\n## Planning\n\ninvestigate\n\n## Review\n\nspecialist\n' >"$repo/.node-loop/policy.md"
+  run_preflight
+  assert_eq 0 "$rc" "exit code"
+  assert_eq ok "$out" "output with a valid policy file"
+}
+
+test_invalid_policy_is_reported() {
+  state=$(new_tmp)
+  stub_omp "$state"
+  repo=$(make_repo)
+  mkdir -p "$repo/.node-loop"
+  printf '## Planning\n\nsometimes\n' >"$repo/.node-loop/policy.md"
+  run_preflight
+  assert_eq 1 "$rc" "exit code"
+  assert_contains "$out" "policy config invalid: "
+  assert_contains "$out" "sometimes"
+  assert_contains "$out" 'Fix: edit .node-loop/policy.md (README "Project configuration")'
+}
+
+test_policy_problem_skips_setup_hint() {
+  state=$(new_tmp)
+  stub_omp "$state"
+  repo=$(make_repo)
+  mkdir -p "$repo/.node-loop"
+  printf '## Bogus\n\nx\n' >"$repo/.node-loop/policy.md"
+  run_preflight
+  assert_eq 1 "$rc" "exit code"
+  assert_contains "$out" "policy config invalid: "
+  assert_not_contains "$out" "Run: exitnode setup"
+}
+
+test_policy_check_usage_error_is_reported() {
+  state=$(new_tmp)
+  stub_omp "$state"
+  repo=$(make_repo)
+  mkdir -p "$repo/.node-loop"
+  printf '## Planning\n\ninvestigate\n' >"$repo/.node-loop/policy.md"
+  local scripts_copy
+  scripts_copy=$(new_tmp)/scripts
+  cp -R "$SCRIPTS" "$scripts_copy"
+  printf '#!/usr/bin/env bash\necho "policy: stub usage error" >&2\nexit 2\n' >"$scripts_copy/policy"
+  chmod +x "$scripts_copy/policy"
+  rc=0
+  out=$(cd "$repo" && PATH="$state/bin:$PATH" "$scripts_copy/preflight" 2>&1) || rc=$?
+  assert_eq 1 "$rc" "exit code"
+  assert_contains "$out" "policy config invalid: policy check failed: policy: stub usage error"
+  assert_contains "$out" 'Fix: edit .node-loop/policy.md (README "Project configuration")'
+  assert_not_contains "$out" "Run: exitnode setup"
+}
+
 test_suffixed_allow_entry_does_not_grant() {
   model_setup
   printf '%s\n' on >"$state/config/task.perCallModel"

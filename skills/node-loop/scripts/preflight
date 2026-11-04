@@ -9,6 +9,8 @@
 # modelRoles prints as one-line JSON; it is parsed with grep/sed to avoid a jq dependency.
 # When the repo has .node-loop/specialists/*.md it also validates them and, for specialists with a `## Model`,
 # the omp settings per-call models need (docs/CONTRACT.md "Project configuration"); without config nothing changes.
+# When the repo has .node-loop/policy.md it also runs `policy check` on it and reports each problem as
+# `policy config invalid: <problem>`; a broken minimums file would otherwise stop the run at `policy plan`.
 # Prints `ok` and exits 0, or prints each problem plus its fix and exits 1.
 set -euo pipefail
 
@@ -166,6 +168,25 @@ EOF
   fi
 fi
 
+# Project configuration: .node-loop/policy.md at the repo root, validated only when present.
+policy_problem=0
+policy_file="$repo_root/.node-loop/policy.md"
+if [ -f "$policy_file" ]; then
+  policy_rc=0
+  policy_out=$("$SCRIPT_DIR/policy" check "$policy_file" 2>&1) || policy_rc=$?
+  if [ "$policy_rc" -eq 2 ]; then
+    problem "policy config invalid: policy check failed: $policy_out"
+    policy_problem=1
+  elif [ -n "$policy_out" ]; then
+    while IFS= read -r line; do
+      problem "policy config invalid: $line"
+      policy_problem=1
+    done <<EOF
+$policy_out
+EOF
+  fi
+fi
+
 if [ "$problems" -gt 0 ]; then
   if [ "$omp_problems" -gt 0 ]; then
     printf '%s\n' "Run: exitnode setup"
@@ -175,6 +196,9 @@ if [ "$problems" -gt 0 ]; then
   fi
   if [ "$spec_problem" -eq 1 ]; then
     printf '%s\n' "Fix: edit .node-loop/specialists/ or the omp settings named above (README \"Project configuration\")"
+  fi
+  if [ "$policy_problem" -eq 1 ]; then
+    printf '%s\n' "Fix: edit .node-loop/policy.md (README \"Project configuration\")"
   fi
   exit 1
 fi
