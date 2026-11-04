@@ -21,52 +21,9 @@ usage() {
   exit 2
 }
 
-# section <file> <heading>: the lines of one `## <heading>` section (heading line excluded).
-section() {
-  awk -v want="$2" '
-    /^## / {
-      h = $0
-      sub(/^##[[:space:]]+/, "", h)
-      sub(/[[:space:]]+$/, "", h)
-      inside = (h == want)
-      next
-    }
-    inside { print }
-  ' "$1"
-}
-
-# first_line <file> <heading>: first non-blank line of a section outside HTML comments, trimmed, backticks stripped.
-# Comments (one-line or spanning lines) are removed first: skills/node-spec/template.md opens `## Specialist` with one,
-# and it must not be read as the specialist name.
-first_line() {
-  section "$1" "$2" | awk '
-    {
-      line = $0
-      out = ""
-      while (line != "") {
-        if (incomment) {
-          i = index(line, "-->")
-          if (!i) break
-          line = substr(line, i + 3)
-          incomment = 0
-        } else {
-          i = index(line, "<!--")
-          if (!i) { out = out line; break }
-          out = out substr(line, 1, i - 1)
-          line = substr(line, i + 4)
-          incomment = 1
-        }
-      }
-    }
-    out ~ /[^[:space:]]/ {
-      gsub(/`/, "", out)
-      sub(/^[[:space:]]+/, "", out)
-      sub(/[[:space:]]+$/, "", out)
-      print out
-      exit
-    }
-  '
-}
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/sections.sh"
 
 # check_file <file> <repo-root>: print the problems of one specialist file, without the file name prefix.
 check_file() {
