@@ -36,6 +36,18 @@ Exposes: none
 <!-- Commands run from the repo root of the implementer's checkout: repo-relative only, no absolute paths, no `cd`. -->
 - [ ] checkable statement - `exact command proving it`
 
+## Review
+
+<!--
+Optional; missing means standard. First non-blank line outside comments is the review level; "- " items are focuses.
+Levels, cumulative: standard < specialist < council.
+standard: required checks plus one independent reviewer. Use when the acceptance commands catch wrong behaviour.
+specialist: standard plus one extra reviewer per focus, so at least one "- <focus>" item is required. Use when the change touches a risk area (security, data, concurrency, public interface, migrations); name it as the focus.
+council: specialist plus the whole-branch council after all plan nodes merge. Use when a failure would cross plan nodes or ship irreversible or user-visible behaviour.
+Focus items under standard are errors.
+-->
+standard
+
 ## Depends on
 
 <!-- Comma-separated plan node ids, or "none". -->

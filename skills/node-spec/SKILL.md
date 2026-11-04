@@ -23,6 +23,8 @@ Always say "plan node" or `nodes/NN-slug.md`, never bare "node", so nobody reads
 - **kickback**: a failed review, fence check, leak check or cherry-pick; a new, fresh implementer continues the plan node from the previous `.patch`.
 - **wave**: the set of plan nodes whose dependencies have all merged; they run in parallel.
 - **specialist**: a module of the repo described by `.node-loop/specialists/<name>.md`, with `## Responsibilities` and the `## Owns` paths it may change. A plan node names at most one in its optional last section `## Specialist` (a name, or `none`), only in runs with specialists.
+- **review level**: how much review a plan node's diff gets, one of `standard < specialist < council`, declared in its `## Review` section and raised by the configured minimum or an escalation. See "Review level".
+- **focus**: one risk area named by a `- ` item under `## Review`; each focus gets its own additional `node-reviewer` told to scrutinise that area.
 
 ## Fence syntax
 
@@ -51,6 +53,21 @@ The reviewer runs those commands; an item without a command is judged by reading
 Commands run from the root of the implementer's own checkout, so write them repo-relative (`python3 -m unittest test_todo.py`, never `cd /abs/path && ...`).
 Fence paths are repo-relative too; no absolute path appears anywhere in a plan node.
 
+## Review level
+
+Every plan node declares how much review its diff needs in an optional `## Review` section, after `## Acceptance` and before `## Depends on`; a missing section means `standard`.
+The first non-blank line outside HTML comments is the level; each `- ` item is a focus.
+Levels are ordered `standard < specialist < council` and cumulative.
+
+Pick the level from behavioural risk, not from size:
+
+- `standard`: the acceptance commands catch wrong behaviour. Required checks plus one independent `node-reviewer`; the minimum for every plan node.
+- `specialist`: the change touches a risk area (security, data, concurrency, public interface, migrations). Add one `- ` focus item per area, each a short phrase naming what to scrutinise; each focus gets an additional `node-reviewer`. At least one focus is required.
+- `council`: a failure would cross plan nodes or ship irreversible or user-visible behaviour. Everything in `specialist`, plus the whole-branch council after all plan nodes merge.
+
+A configured minimum in `.node-loop/policy.md` raises the effective level above the declared one; declare the level the risk calls for, never above it to be safe.
+Focus items belong only under `specialist` and `council`; under `standard` they are errors.
+
 ## Smells
 
 A plan node with any of these smells gets split, merged or rewritten before the planner yields:
@@ -62,3 +79,5 @@ A plan node with any of these smells gets split, merged or rewritten before the 
 - Its `Consumes:` names an interface no dependency `Exposes:`: add the dependency or the missing contract plan node.
 - An acceptance command or path is absolute or starts with `cd`: rewrite it relative to the repo root, since the implementer runs in its own checkout.
 - Its fence has an entry outside its specialist's `## Owns`: split the plan node per specialist, or set `## Specialist` to `none`.
+- Its `## Review` level is `specialist` or `council` with no `- ` focus item, or `standard` with focus items: add the focus or raise the level, or drop the focus (`scripts/policy review` rejects the mismatch).
+- Its `## Review` level is below the configured minimum (`MIN=` from `scripts/policy review`, from `.node-loop/policy.md`): raise it; the minimum applies anyway, so a lower declaration only misstates the review.
