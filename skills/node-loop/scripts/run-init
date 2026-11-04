@@ -11,6 +11,9 @@
 # When the repo's .node-loop/specialists/ holds *.md files, they are copied to <run-dir>/specialists/
 # and meta.env gains SPECIALISTS=<that dir>, so later edits to the repo's config cannot change the run's routing.
 # Without such files nothing is created or added. The files are not validated here (specialists check does that).
+# When the repo has .node-loop/policy.md, it is copied to <run-dir>/policy.md and meta.env gains
+# POLICY=<that file> (after SPECIALISTS when present), so the configured minimums stay fixed for the run.
+# Without the file nothing is created or added. The file is not validated here (policy check does that in preflight).
 # The last output line is the absolute run dir path.
 set -euo pipefail
 
@@ -84,6 +87,10 @@ for f in "$repo/.node-loop/specialists/"*.md; do
 done
 if [ "$has_specialists" -eq 1 ]; then
   printf 'SPECIALISTS=%q\n' "$run_dir/specialists" >>"$run_dir/meta.env"
+fi
+if [ -f "$repo/.node-loop/policy.md" ]; then
+  cp "$repo/.node-loop/policy.md" "$run_dir/policy.md"
+  printf 'POLICY=%q\n' "$run_dir/policy.md" >>"$run_dir/meta.env"
 fi
 : >"$run_dir/contracts.md"
 : >"$run_dir/parking.md"

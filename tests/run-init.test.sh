@@ -14,6 +14,7 @@ BASE_BRANCH
 RUN_BRANCH
 BASE_SHA" "$(cut -d= -f1 "$run_dir/meta.env")" "meta.env keys"
   [ ! -e "$run_dir/specialists" ] || fail "specialists/ must not exist without project config"
+  [ ! -e "$run_dir/policy.md" ] || fail "policy.md must not exist without project config"
   assert_eq "Add a thing" "$(cat "$run_dir/goal.md")" "goal.md"
   assert_contains "$(cat "$run_dir/ledger.md")" " run start "
   assert_contains "$(git -C "$repo" symbolic-ref --short HEAD)" "node-loop/"
@@ -64,6 +65,42 @@ test_dir_without_markdown_is_absent_config() {
   run_dir=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Add a thing" | tail -n 1)
   [ ! -e "$run_dir/specialists" ] || fail "specialists/ must not exist without *.md"
   assert_not_contains "$(cat "$run_dir/meta.env")" "SPECIALISTS"
+}
+
+# commit_policy <repo>: write and commit .node-loop/policy.md.
+commit_policy() {
+  local repo=$1
+  mkdir -p "$repo/.node-loop"
+  printf 'Free text.\n\n## Planning\n\ninvestigate\n\n## Review\n\nspecialist\n' >"$repo/.node-loop/policy.md"
+  git -C "$repo" add .node-loop
+  git -C "$repo" commit -q -m "add policy"
+}
+
+test_policy_is_snapshotted() {
+  local repo home run_dir POLICY=""
+  repo=$(make_repo)
+  home=$(new_tmp)
+  commit_policy "$repo"
+  run_dir=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Add a thing" | tail -n 1)
+  cmp "$repo/.node-loop/policy.md" "$run_dir/policy.md" || fail "policy.md differs"
+  # shellcheck disable=SC1091
+  . "$run_dir/meta.env"
+  assert_eq "$run_dir/policy.md" "$POLICY" "POLICY"
+}
+
+test_policy_after_specialists() {
+  local repo home run_dir
+  repo=$(make_repo)
+  home=$(new_tmp)
+  commit_specialists "$repo" alpha.md
+  commit_policy "$repo"
+  run_dir=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Add a thing" | tail -n 1)
+  assert_eq "REPO
+BASE_BRANCH
+RUN_BRANCH
+BASE_SHA
+SPECIALISTS
+POLICY" "$(cut -d= -f1 "$run_dir/meta.env")" "meta.env keys"
 }
 
 run_tests
