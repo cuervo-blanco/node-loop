@@ -55,6 +55,10 @@ check_file() {
   if ! [[ "$stem" =~ $NAME_RE ]]; then
     printf 'file stem %s does not match %s\n' "$stem" "$NAME_RE"
   fi
+  # `specialists route` reads a `## Specialist` value of none as "no specialist", so a file named none could never be selected.
+  if [ "$stem" = none ]; then
+    printf 'file stem none is reserved: a plan node'\''s "## Specialist: none" means no specialist\n'
+  fi
   awk -v stem="$stem" '
     function problem(msg) { print msg }
     BEGIN { known["Responsibilities"] = 1; known["Owns"] = 1; known["Docs"] = 1; known["Verify"] = 1; known["Model"] = 1 }
@@ -70,6 +74,8 @@ check_file() {
       next
     }
     /^## / {
+      # fence-check matches `## Owns` literally, so any other spacing would pass here yet fail the ownership gate.
+      if ($0 ~ /^## [[:space:]]/) problem("heading must be written exactly \"## <Heading>\" with a single space: " $0)
       h = $0
       sub(/^##[[:space:]]+/, "", h)
       sub(/[[:space:]]+$/, "", h)

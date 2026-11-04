@@ -67,7 +67,7 @@ When project configuration is present, preflight also runs `specialists check` a
 
 Repository-specific configuration lives in the target repo, never in this plugin. A specialist is one module of the repo: who owns which paths, which docs apply, which commands verify it, and optionally which model implements it.
 
-- **Location.** `.node-loop/specialists/<name>.md` at the repo root, committed (an untracked file makes `run-init` refuse a dirty tree, as today). `<name>` is the file stem and matches `^[a-z0-9][a-z0-9-]*$`.
+- **Location.** `.node-loop/specialists/<name>.md` at the repo root, committed (an untracked file makes `run-init` refuse a dirty tree, as today). `<name>` is the file stem, matches `^[a-z0-9][a-z0-9-]*$` and is not `none` (a plan node's `## Specialist` of `none` means no specialist, so a file named `none` could never be routed).
 - **Present or absent.** Configuration is present when `.node-loop/specialists/` holds at least one `*.md`. With no `*.md` there, everything behaves exactly as before: every script output, meta.env key, ledger line, plan node file and agent context is unchanged.
 
 ### Specialist file format
@@ -79,6 +79,8 @@ First line `# <name>: <one-line summary>`. Then only these `## ` headings, each 
 - `## Docs` (optional): `- ` items, repo-relative paths that must exist.
 - `## Verify` (optional): `- ` items, each one backticked repo-relative command run from the repo root.
 - `## Model` (optional): one line `provider/model-id[:level]` (contains `/`, no whitespace), the model for this specialist's implementers.
+
+Headings are written exactly `## <Heading>`: one space after `##`, trailing whitespace allowed. `specialists check` reports any other spacing, because `fence-check <file> <base> <head> Owns` matches the heading line literally and the ownership gate would otherwise fail on a file that passed validation.
 
 Sections are parsed as in `fence-check`: a section is the lines after `## <Heading>` up to the next `## `; an entry is the first whitespace token of a `- ` line with backticks stripped.
 

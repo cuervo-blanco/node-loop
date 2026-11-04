@@ -118,7 +118,8 @@ You can tell node-loop how your repo is divided into modules by committing one f
 .node-loop/specialists/<name>.md
 ```
 
-`<name>` is lowercase letters, digits and hyphens, for example `billing`.
+`<name>` is lowercase letters, digits and hyphens, for example `billing`; a specialist cannot be named `none`, because that value in a plan node means no specialist.
+Write each heading exactly as `## Owns`, with one space after `##`.
 A specialist is the implementer for one module: it gets the module's description, its docs and its own checks.
 Commit the files; an untracked file makes the run refuse a dirty working tree.
 

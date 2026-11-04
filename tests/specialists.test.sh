@@ -101,6 +101,43 @@ r
   assert_contains "$out" "does not match"
 }
 
+test_check_reserved_name_none() {
+  bad_file none '# none: x
+
+## Responsibilities
+
+r
+
+## Owns
+
+- src/
+'
+  assert_contains "$out" "none.md: "
+  assert_contains "$out" "reserved"
+}
+
+test_check_heading_extra_space() {
+  bad_file api '# api: x
+
+## Responsibilities
+
+r
+
+##  Owns
+
+- src/
+'
+  assert_contains "$out" "api.md: "
+  assert_contains "$out" "exactly"
+}
+
+test_check_heading_trailing_space_is_valid() {
+  setup_dir
+  printf '# api: x\n## Responsibilities  \nr\n## Owns \n- src/\n' >"$dir/api.md"
+  check_rc 0
+  assert_eq "" "$out" "silent"
+}
+
 test_check_name_differs_from_stem() {
   bad_file alpha '# beta: x
 
