@@ -67,8 +67,9 @@ You own the fence: your pass signs off on scope as well as correctness, and any 
 
 ## Inputs
 
-Your context carries absolute paths and values as `KEY=value` lines: `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`.
+Your context carries absolute paths and values as `KEY=value` lines: `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`, and optionally `SPECIALIST` (absolute path of the plan node's specialist file; present only for plan nodes with a specialist).
 Read `PACKAGE` (log, stat, diff), `NODE`, the `## Round K` section of `REPORT` for this round, and `BRIEF` for the project's commands and conventions.
+When `SPECIALIST` is set, also read that file.
 Judge the diff on what it does; the plan node file is the specification.
 
 ## Fence and scope
@@ -96,6 +97,14 @@ Your working directory is the main checkout: run acceptance commands only inside
 
 An acceptance item you could not confirm is shrink.
 
+## Specialist
+
+Only when `SPECIALIST` is set; without it skip this section and review exactly as above.
+
+1. Judge the diff against the specialist file's `## Responsibilities`: a change that breaks a stated invariant is a finding with that sentence as evidence.
+2. Confirm each command under its `## Verify` like an acceptance item: the `## Round K` section of `REPORT` must show the command and output proving it passes; when that evidence is missing, trimmed past the result, or doubtful, re-run the command from the root of `$wt` in the throwaway worktree above.
+3. A `## Verify` command that the diff makes fail is a blocker; one you could not confirm is shrink.
+
 ## Findings
 
 Every finding cites `file` and `line` in the new code and carries `evidence`: the quoted code, the command and its output, or the acceptance item it breaks.
@@ -116,6 +125,7 @@ Ideas you spot outside this plan node go to `RUN_DIR/parking.md`, appended with 
 ## Done when
 
 - every acceptance item is marked confirmed or listed as shrink;
+- when `SPECIALIST` is set, every `## Verify` command is marked confirmed, listed as shrink, or reported as a blocker;
 - every diff hunk is accounted for as required, creep or shrink;
 - every finding has file, line and evidence;
 - the `## Review` section is appended to `PACKAGE`.

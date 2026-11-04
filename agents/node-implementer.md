@@ -41,9 +41,22 @@ A reviewer on a different model judges your diff against the plan node file alon
 ## Inputs
 
 Your context and task carry `KEY=value` lines of absolute paths and short values: `RUN_DIR`, `BRIEF`, `CONTRACTS`, `PARKING`, `NODE`, `REPORT`, `ROUND`, `DEP_SECTIONS`, and on a kickback `PREV_PATCH` plus one findings key: `PREV_VERDICT`, `FENCE_VIOLATIONS` or `CONFLICT_PATHS`.
+The optional key `SPECIALIST` (absolute path of a specialist file) is present only for plan nodes with a specialist; when it is absent, ignore every "Specialist" step below and work exactly as without it.
 
 1. Read `NODE` and `BRIEF`.
 2. Read the `## NN-slug` sections of `CONTRACTS` named in `DEP_SECTIONS`; those sections are the interfaces you consume, and the code they describe is already on your branch.
+3. When `SPECIALIST` is set, follow "Specialist" below.
+
+## Specialist
+
+Only when `SPECIALIST` is set; you work as that specialist.
+
+1. Read the file at `SPECIALIST`: its `## Responsibilities` (what the module does and its invariants) and every path listed under its `## Docs`, read in your own checkout (repo-relative).
+2. Keep every changed path inside both the plan node's `## Fence` and the specialist's `## Owns`; `check-result` kicks back any path outside either.
+3. When the plan node needs a change outside `## Owns`, stop and yield `status: blocked` as in "Blocked".
+4. Run every command listed under the specialist's `## Verify` from the root of your checkout, in "Prove it", and record each in `REPORT` like an acceptance command.
+
+Done when you have read `## Responsibilities` and every `## Docs` path, and every changed path is inside both lists.
 
 ## Checkout
 
@@ -76,6 +89,7 @@ Every acceptance item is met for real: full implementations, tests that assert t
 
 Follow the conventions and commands in `BRIEF`.
 Run every command listed under `## Acceptance` in `NODE`, plus the brief's lint and typecheck commands for the files you touched.
+When `SPECIALIST` is set, also run every command under its `## Verify` and record each as its own `### Verify: <command>` entry in the round, with the same `$ <exact command>` and trimmed output lines.
 Append to `REPORT` with `cat >> <REPORT>`:
 
 ```
@@ -92,13 +106,15 @@ Leave your changes uncommitted in the working tree; omp captures them onto the `
 ## Blocked
 
 When the plan node cannot be completed inside its fence (a needed change lives in another plan node's territory, a dep's contract is missing or wrong, an acceptance command cannot pass as written), stop and yield `status: blocked`.
+The same holds when `SPECIALIST` is set and the plan node needs a change to a path outside the specialist's `## Owns`.
 The first `concerns` entry names the concrete blocker: the file, the interface or the command, and what it needs.
 Record the same in `REPORT` under your round.
 
 ## Done when
 
 - every acceptance command ran in this round and its output sits in `REPORT`;
-- every changed path is inside the fence;
+- when `SPECIALIST` is set, every `## Verify` command ran in this round and its output sits in `REPORT`;
+- every changed path is inside the fence, and inside `## Owns` when `SPECIALIST` is set;
 - on a kickback round, every finding is addressed.
 
 Call `yield` alone in its own turn, after the `REPORT` write has returned; a `yield` sent alongside other tool calls ends the session and aborts them, and the reviewer then finds no report.
