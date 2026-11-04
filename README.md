@@ -4,7 +4,8 @@ node-loop is a plugin for [omp](https://github.com/can1357/oh-my-pi), a terminal
 You give it a goal, and it runs a loop of agents that plan, build and review the change in your repo.
 Scouts map the repo, and a planner cuts the work into small **plan nodes**.
 Each plan node is built in its own isolated checkout and reviewed by a different model until the review passes.
-When every node has merged, a council of three models reviews the whole branch.
+The route decides how much planning a goal gets, and each plan node's review level decides how much review it gets.
+When every plan node has merged, a council of three models reviews the whole branch, but only if some plan node is at the `council` review level.
 
 ## Before you start
 
@@ -44,13 +45,17 @@ exitnode add magic-link login to the API
 
 ```mermaid
 flowchart LR
-  G[goal] --> S[scouts] --> P[planner]
+  G[goal] --> Q{route}
+  Q -- direct --> P[planner]
+  Q -- investigate --> S[scouts] --> P
+  Q -- plan --> S
   P --> I[implementer per plan node, isolated] --> F{fence check}
   F -- outside fence --> I
   F --> R[reviewer, other model]
   R -- fail, max 3 kickbacks --> I
   R -- pass --> M[merge to run branch]
-  M --> C[council: 3 seats + chair] --> D[report]
+  M -- council-level plan node --> C[council: 3 seats + chair] --> D[report]
+  M -- no council-level plan node --> D
   C -- verified blockers --> I
 ```
 
@@ -59,8 +64,36 @@ flowchart LR
 - **Fence.** The files a plan node may touch. Changes outside it fail automatically, and good ideas outside it go to `parking.md`.
 - **No approval wait.** The plan is posted for you to read and the run keeps going; interrupt any time to change it.
 - **Fresh agents.** A failed review sends the work to a new implementer that reads the findings, not the old conversation.
-- **Council.** Three models review the branch blind. The chair checks every finding against the code; one verified blocker is enough, with no voting.
+- **Council.** For plan nodes at the `council` level, three models review the branch blind after everything has merged. The chair checks every finding against the code; one verified blocker is enough, with no voting.
 - **Isolated work.** Each implementer works on its own branch, and nothing is pushed.
+
+## Planning and review depth
+
+A run spends effort in proportion to the goal. Two choices decide how much: the **route** (how much planning) and the **review level** of each plan node (how much review).
+
+Routes, from lightest to heaviest:
+
+- `direct`: the goal is already scoped (it names the change and how to check it). No scouts; the planner writes one plan node.
+  If the planner finds an open question, it escalates and the run switches to `investigate`.
+- `investigate`: the cause or approach is unknown. Scouts answer the open questions and the planner records `## Findings`.
+  When the findings show no code change is needed, the run ends with no plan nodes.
+- `plan`: understood work with several dependent parts. Scouts map the repo and the planner cuts waves of plan nodes.
+
+Review levels, each including the one before:
+
+- `standard`: the required checks (fence and leak checks, the acceptance commands, the brief's test command, a specialist's `## Verify`) plus one independent reviewer. This is the minimum for every plan node, so no code change merges unreviewed.
+- `specialist`: `standard` plus one more reviewer for each named focus, such as security or data loss.
+- `council`: `specialist` plus the three-seat council over the whole branch after every plan node has merged. The council runs only when some plan node is at this level; otherwise the run logs `council skipped` and finishes.
+
+The planner picks the route and a level for each plan node from the risk of the change, never below the minimums in your policy file (see "Policy file" under "Project configuration").
+
+Escalation only raises depth, never lowers it:
+
+- A `direct` planner that finds an open question moves the run to `investigate`.
+- A reviewer that sees a risk outside its brief can ask for a `specialist` focus review or for the `council`; the focus is reviewed in the same round.
+- You can escalate by interrupting and naming the plan nodes.
+
+Decisions are recorded, not silent: `ledger.md` holds a `plan route` line, a `depth` line per plan node, every `escalate` line and `council skipped` or the council's result; the final report repeats them under `## Decisions`.
 
 ## Cost and time
 
@@ -74,6 +107,7 @@ They are examples, not promises; your numbers depend on goal size, repo size and
 | C | 1, one review kickback | 10 min | about 3.7 M | about 48 K |
 
 Every agent counts: scouts, planner, implementers, reviewers and the council.
+Direct routes skip the scouts, and runs with no `council`-level plan node skip the council, so both cost less.
 Measure your first run before you budget for more.
 
 ## What a run changes in your repo
@@ -177,6 +211,34 @@ Model assignments use omp's per-call model, which needs three things:
 Preflight checks all of this and names what to fix (see Troubleshooting).
 Without `.node-loop/specialists/` (or with no `.md` file in it), nothing changes: runs behave exactly as before.
 
+### Policy file
+
+Optional.
+Commit `.node-loop/policy.md` to set the least planning and review every run in this repo gets.
+Lines before the first `## ` heading are free text.
+Only two headings exist, each optional and at most once, written exactly `## Planning` and `## Review`, with one line of value under each.
+
+Example, `.node-loop/policy.md`:
+
+```markdown
+Payments repo: never plan below `investigate`, never review below `specialist`.
+
+## Planning
+
+investigate
+
+## Review
+
+specialist
+```
+
+- `## Planning`: `direct`, `investigate` or `plan`. A run never takes a lighter route than this.
+- `## Review`: `standard`, `specialist` or `council`. Every plan node gets at least this review level.
+- A missing file or section means the lowest value: `direct` and `standard`.
+- The run copies the file once at the start; edits during the run do not change that run.
+- Preflight checks the file only when it exists and prints `policy config invalid: <problem>` for each problem (see Troubleshooting).
+- Without the file, nothing changes.
+
 ## Models
 
 Each agent uses an omp model role, so you choose the models with `exitnode setup`.
@@ -214,6 +276,7 @@ Setup warns when the reviewer and implementer share a provider, or when council 
 | Preflight: `specialist model not granted: ...` | The model is not the value of any `modelRoles` entry. Set a role to that model, for example with `exitnode setup`, or change the specialist's `## Model`. |
 | Preflight: `specialist model not allowed: ...` | `task.perCallModelAllow` is not empty and lacks that model. Add it, or empty the list. |
 | Preflight: `task.perCallModel is ...` | A specialist has a `## Model`, so run `omp config set task.perCallModel on`. |
+| Preflight: `policy config invalid: ...` | `.node-loop/policy.md` breaks the format. The text after the prefix says what: an unknown heading, a repeated heading, or a value that is not one of the listed names. See "Policy file" under "Project configuration". |
 | Preflight: `task.agentModelOverrides sets node-implementer` | That override conflicts with per-specialist models. Remove it with `omp config reset task.agentModelOverrides`, or remove the `## Model` lines. |
 | Preflight: `git identity missing` | The target repo has no `user.name` or `user.email`. Run `git config user.name '<name>'` and `git config user.email '<email>'` in that repo. |
 | Run refuses: dirty working tree | Commit or stash, including untracked files. |
@@ -234,6 +297,7 @@ Skills live in `skills/`, agents in `agents/`, the keyword hook, setup and forge
 
 Run the tests with `bash tests/run`, or one file with `bash tests/run tests/<name>.test.sh`.
 They need only bash and git; `omp` is replaced by a stub, so they never touch `~/.omp` or your git config.
+`tests/paths.test.sh` covers the execution paths: each route, each review level, escalation, and the council running or being skipped.
 
 ## License
 
