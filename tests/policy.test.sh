@@ -318,4 +318,96 @@ test_council_fails_when_a_node_fails_review() {
   assert_contains "$ERR" '01-a'
 }
 
+test_limits_defaults_without_policy() {
+  local d
+  d=$(new_run)
+  run_policy limits "$d"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240')" "$OUT" "stdout"
+}
+
+test_limits_defaults_without_meta_env() {
+  local d
+  d=$(new_tmp)
+  run_policy limits "$d"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240')" "$OUT" "stdout"
+}
+
+test_limits_read_from_snapshot() {
+  local d
+  d=$(new_run $'## Rounds\n\n2\n\n## Concurrency\n\n1\n\n## Elapsed\n\n30\n')
+  run_policy limits "$d"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "$(printf 'ROUNDS=2\nCONCURRENCY=1\nELAPSED=30')" "$OUT" "stdout"
+}
+
+test_limits_partial_snapshot_keeps_defaults() {
+  local d
+  d=$(new_run $'## Elapsed\n\n<!-- minutes -->\n90\n')
+  run_policy limits "$d"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=90')" "$OUT" "stdout"
+}
+
+test_check_accepts_all_five_headings() {
+  local f
+  f=$(new_tmp)/policy.md
+  printf '## Planning\n\nplan\n\n## Review\n\nstandard\n\n## Rounds\n\n2\n\n## Concurrency\n\n1\n\n## Elapsed\n\n30\n' >"$f"
+  run_policy check "$f"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "" "$OUT" "stdout"
+}
+
+test_check_bad_limit_values_name_value() {
+  local f v
+  f=$(new_tmp)/policy.md
+  for v in 0 -1 2x 08; do
+    printf '## Rounds\n\n%s\n' "$v" >"$f"
+    run_policy check "$f"
+    assert_eq 1 "$RC" "exit code for $v"
+    assert_eq "\"## Rounds\" value \"$v\" is not a positive integer" "$OUT" "stdout for $v"
+  done
+}
+
+test_check_empty_and_multi_limit_sections() {
+  local f
+  f=$(new_tmp)/policy.md
+  printf '## Elapsed\n\n## Concurrency\n\n1\n2\n' >"$f"
+  run_policy check "$f"
+  assert_eq 1 "$RC" "exit code"
+  assert_contains "$OUT" '"## Elapsed" is empty'
+  assert_contains "$OUT" '"## Concurrency" has more than one value line'
+}
+
+test_check_repeated_limit_heading() {
+  local f
+  f=$(new_tmp)/policy.md
+  printf '## Rounds\n\n2\n\n## Rounds\n\n3\n' >"$f"
+  run_policy check "$f"
+  assert_eq 1 "$RC" "exit code"
+  assert_contains "$OUT" 'repeated heading "## Rounds"'
+}
+
+test_limits_invalid_snapshot_is_usage_error() {
+  local d
+  d=$(new_run $'## Elapsed\n\n0\n')
+  run_policy limits "$d"
+  assert_eq 2 "$RC" "exit code"
+  assert_eq "" "$OUT" "stdout"
+  assert_contains "$ERR" 'invalid policy snapshot'
+}
+
+test_limits_missing_policy_file_and_run_dir_and_args() {
+  local d
+  d=$(new_run)
+  printf 'POLICY=%s\n' "$d/absent.md" >"$d/meta.env"
+  run_policy limits "$d"
+  assert_eq 2 "$RC" "missing POLICY file"
+  run_policy limits "$(new_tmp)/absent"
+  assert_eq 2 "$RC" "missing run dir"
+  run_policy limits
+  assert_eq 2 "$RC" "no args"
+}
+
 run_tests
