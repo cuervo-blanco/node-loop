@@ -155,7 +155,7 @@ test_refused_line_appends_nothing() {
   assert_eq 1 "$rc" "exit code"
   assert_contains "$err" 'ledger: refused: limit rounds:'
   assert_eq 0 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "ledger stays empty"
-  "$SCRIPTS/ledger" "$d" 01-a implement round=4 agent=Impl
+  "$SCRIPTS/ledger" "$d" 01-a implement round=1 agent=Impl
   assert_eq 1 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "allowed line appended"
 }
 

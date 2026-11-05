@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# require: read-only gate that decides whether a ledger event may be appended (resource limits).
+# require: read-only gate that decides whether a ledger event may be appended (resource limits, round order).
 #
 # Usage: require <run-dir> <subject> <event> [k=v...]
 # Gates (limits come from `policy limits <run-dir>`, state from <run-dir>/ledger.md; a missing ledger is empty):
-#   <id> implement round=K   limit rounds (K > ROUNDS), limit concurrency (other plan nodes whose last event, ignoring
+#   <id> implement round=K   round order (R = round of the plan node's last implement line, 0 when none; E = its last event
+#                            ignoring depth and escalate; K must equal R when E is implement or review, else R + 1),
+#                            limit rounds (K > ROUNDS), limit concurrency (other plan nodes whose last event, ignoring
 #                            depth and escalate, is implement or review >= CONCURRENCY), limit elapsed
 #   <id> review              limit elapsed
 #   scout start, plan start  limit elapsed
-#   <id> pass round=K        delegated to `complete pass <run-dir> <id> K`: its unmet lines and exit code are returned as they are
+#   <id> pass round=K        round order (K must equal R), then delegated to `complete pass <run-dir> <id> K`: its unmet
+#                            lines and exit code are returned as they are
 #   run done                 delegated to `complete done <run-dir>`: its unmet lines and exit code are returned as they are
-#   council start            limit councils (two `council done` lines already in the ledger)
-# Elapsed: the session starts at the last `run start` or `run resume` line (none: no gate); refused when the whole
+#   council start            limit councils (COUNCILS `council done` lines already in the ledger), limit elapsed
+# Elapsed: the session starts at the last `run start`, or at the last `run resume` whose preceding `run` line is
+# `run incomplete` (a resume after a crash keeps the earlier clock); none: no gate. Refused when the whole
 # minutes since then are >= ELAPSED. The timestamp is converted with awk integer arithmetic (days from civil), never with date flags.
 # Every other event exits 0 silently, without reading the policy.
 # Output: one reason per line on stdout.
@@ -41,6 +45,22 @@ if [[ "$subject" =~ $NODE_RE ]]; then
   is_node=1
 fi
 
+# strip_zeros <digits>: the integer without leading zeros ("0" for all zeros).
+strip_zeros() {
+  local s=${1#"${1%%[!0]*}"}
+  printf '%s\n' "${s:-0}"
+}
+
+# node_state <id>: print "<R> <E>": round of the last implement line (0 when none) and the last event ignoring depth and escalate.
+node_state() {
+  awk -v id="$1" '
+    $2 == id && $3 == "implement" {
+      for (i = 4; i <= NF && $i != "--"; i++) if ($i ~ /^round=[0-9]+$/) r = substr($i, 7) + 0
+    }
+    $2 == id && $3 != "depth" && $3 != "escalate" { e = $3 }
+    END { print r + 0, (e == "" ? "none" : e) }' "$ledger_file"
+}
+
 gate=none
 case "$event" in
   implement) [ "$is_node" -eq 1 ] && gate=implement ;;
@@ -55,6 +75,12 @@ case "$event" in
       case "$round" in
         "" | *[!0-9]*) usage "pass requires round=<integer>" ;;
       esac
+      state=$(node_state "$subject")
+      cur=${state% *}
+      if [ "$(strip_zeros "$round")" != "$cur" ]; then
+        printf 'round order: pass round=%s is not the current round %s\n' "$round" "$cur"
+        exit 1
+      fi
       rc=0
       "$SCRIPT_DIR/complete" pass "$run_dir" "$subject" "$round" || rc=$?
       exit "$rc"
@@ -82,35 +108,31 @@ add_reason() {
   reasons="$reasons$1"$'\n'
 }
 
-# Council gate needs no policy.
-if [ "$gate" = council ]; then
-  done_count=$(awk '$2 == "council" && $3 == "done" { n++ } END { print n + 0 }' "$ledger_file")
-  if [ "$done_count" -ge 2 ]; then
-    add_reason "limit councils: 2 council runs done"
-  fi
-  if [ -n "$reasons" ]; then
-    printf '%s' "$reasons"
-    exit 1
-  fi
-  exit 0
-fi
-
 rc=0
 limits=$("$SCRIPT_DIR/policy" limits "$run_dir") || rc=$?
 [ "$rc" -eq 0 ] || exit 2
 ROUNDS=""
 CONCURRENCY=""
 ELAPSED=""
+COUNCILS=""
 while IFS='=' read -r key value; do
   case "$key" in
     ROUNDS) ROUNDS=$value ;;
     CONCURRENCY) CONCURRENCY=$value ;;
     ELAPSED) ELAPSED=$value ;;
+    COUNCILS) COUNCILS=$value ;;
   esac
 done <<EOF
 $limits
 EOF
-[ -n "$ROUNDS" ] && [ -n "$CONCURRENCY" ] && [ -n "$ELAPSED" ] || usage "policy limits output is incomplete"
+[ -n "$ROUNDS" ] && [ -n "$CONCURRENCY" ] && [ -n "$ELAPSED" ] && [ -n "$COUNCILS" ] || usage "policy limits output is incomplete"
+
+if [ "$gate" = council ]; then
+  done_count=$(awk '$2 == "council" && $3 == "done" { n++ } END { print n + 0 }' "$ledger_file")
+  if [ "$done_count" -ge "$COUNCILS" ]; then
+    add_reason "limit councils: $COUNCILS council runs done"
+  fi
+fi
 
 if [ "$gate" = implement ]; then
   round=""
@@ -122,6 +144,16 @@ if [ "$gate" = implement ]; then
   case "$round" in
     "" | *[!0-9]*) usage "implement requires round=<integer>" ;;
   esac
+  state=$(node_state "$subject")
+  cur=${state% *}
+  last=${state#* }
+  case "$last" in
+    implement | review) next=$cur ;;
+    *) next=$((cur + 1)) ;;
+  esac
+  if [ "$(strip_zeros "$round")" != "$next" ]; then
+    add_reason "round order: implement round=$round is not the next round $next"
+  fi
   r=${round#"${round%%[!0]*}"}
   l=${ROUNDS#"${ROUNDS%%[!0]*}"}
   if [ "${#r}" -gt "${#l}" ] || { [ "${#r}" -eq "${#l}" ] && [[ "$r" > "$l" ]]; }; then
@@ -139,8 +171,13 @@ if [ "$gate" = implement ]; then
   fi
 fi
 
-# Elapsed gate: session start is the last `run start` / `run resume` line.
-start_ts=$(awk '$2 == "run" && ($3 == "start" || $3 == "resume") { ts = $1 } END { print ts }' "$ledger_file")
+# Elapsed gate: session start is the last `run start`, or the last `run resume` directly preceded (among `run` lines) by `run incomplete`.
+start_ts=$(awk '
+  $2 == "run" {
+    if ($3 == "start" || ($3 == "resume" && prev == "incomplete")) ts = $1
+    prev = $3
+  }
+  END { print ts }' "$ledger_file")
 if [ -n "$start_ts" ]; then
   [[ "$start_ts" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || usage "invalid timestamp in ledger: $start_ts"
   now=$(date -u +%s)

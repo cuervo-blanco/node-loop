@@ -39,15 +39,27 @@ run_require() {
 }
 ERR_FILE=$(new_tmp)/err
 
+# rounds_to <run-dir> <n>: hand-write implement/review/fail for rounds 1..n.
+rounds_to() {
+  local d=$1 n=$2 k t
+  t=$(ago 1)
+  for k in $(seq 1 "$n"); do
+    put "$d" "$t" 01-a implement round="$k" agent=x
+    put "$d" "$t" 01-a review round="$k"
+    put "$d" "$t" 01-a fail round="$k" blockers=1 majors=0
+  done
+}
+
 test_rounds_default_boundary() {
   local d
   d=$(new_run)
+  rounds_to "$d" 3
   run_require "$d" 01-a implement round=4 agent=x
   assert_eq 0 "$RC" "round 4"
   assert_eq "" "$OUT" "stdout"
   run_require "$d" 01-a implement round=5 agent=x
   assert_eq 1 "$RC" "round 5"
-  assert_eq "limit rounds: round 5 exceeds Rounds=4" "$OUT" "reason"
+  assert_contains "$OUT" "limit rounds: round 5 exceeds Rounds=4"
 }
 
 test_rounds_oversized_integer_refused() {
@@ -56,6 +68,7 @@ test_rounds_oversized_integer_refused() {
   run_require "$d" 01-a implement round=99999999999999999999 agent=x
   assert_eq 1 "$RC" "oversized round"
   assert_contains "$OUT" "limit rounds:"
+  rounds_to "$d" 3
   run_require "$d" 01-a implement round=0000000000000000000004 agent=x
   assert_eq 0 "$RC" "zero-padded round 4"
 }
@@ -63,11 +76,75 @@ test_rounds_oversized_integer_refused() {
 test_rounds_configured() {
   local d
   d=$(new_run $'## Rounds\n\n2\n')
+  rounds_to "$d" 1
   run_require "$d" 01-a implement round=2 agent=x
   assert_eq 0 "$RC" "round 2"
   run_require "$d" 01-a implement round=3 agent=x
   assert_eq 1 "$RC" "round 3"
   assert_contains "$OUT" "Rounds=2"
+}
+
+test_implement_round_order() {
+  local d
+  d=$(new_run $'## Rounds\n\n2\n')
+  run_require "$d" 01-a implement round=2 agent=x
+  assert_eq 1 "$RC" "first implement round 2"
+  assert_eq "round order: implement round=2 is not the next round 1" "$OUT" "first reason"
+  run_require "$d" 01-a implement round=0 agent=x
+  assert_eq 1 "$RC" "round 0"
+  assert_contains "$OUT" "round order:"
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 0 "$RC" "first implement round 1"
+  rounds_to "$d" 2
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "round 1 after fail round 2"
+  assert_contains "$OUT" "round order: implement round=1 is not the next round 3"
+  run_require "$d" 01-a implement round=2 agent=x
+  assert_eq 1 "$RC" "round 2 after fail round 2"
+  assert_contains "$OUT" "round order:"
+  run_require "$d" 01-a implement round=3 agent=x
+  assert_eq 1 "$RC" "round 3"
+  assert_contains "$OUT" "limit rounds:"
+  # Rounds=1: a retry after the only round failed is refused.
+  d=$(new_run $'## Rounds\n\n1\n')
+  rounds_to "$d" 1
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "Rounds=1 retry"
+  assert_contains "$OUT" "round order:"
+  # blocked also moves to the next round.
+  d=$(new_run)
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  put "$d" "$(ago 1)" 01-a blocked round=1
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "after blocked"
+  run_require "$d" 01-a implement round=2 agent=x
+  assert_eq 0 "$RC" "next round after blocked"
+  # Re-dispatch of the in-flight round: implement or review last, depth and escalate ignored.
+  d=$(new_run)
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 0 "$RC" "re-dispatch at implement"
+  run_require "$d" 01-a implement round=2 agent=y
+  assert_eq 1 "$RC" "skip ahead at implement"
+  put "$d" "$(ago 1)" 01-a review round=1
+  put "$d" "$(ago 1)" 01-a depth level=standard min=standard reviewers=1
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 0 "$RC" "re-dispatch at review"
+}
+
+test_pass_round_must_be_current() {
+  local d
+  d=$(pass_run)
+  rounds_to "$d" 1
+  put "$d" "$(ago 1)" 01-a implement round=2 agent=x
+  put "$d" "$(ago 1)" 01-a review round=2
+  printf '{"verdict":"pass","scope":{"creep":[],"shrink":[]},"findings":[]}\n' >"$d/reviews/01-a-r1.json"
+  printf '{"verdict":"fail","scope":{"creep":[],"shrink":[]},"findings":[{"severity":"blocker","text":"x"}]}\n' >"$d/reviews/01-a-r2.json"
+  RC=0
+  "$SCRIPTS/ledger" "$d" 01-a pass round=1 2>"$ERR_FILE" || RC=$?
+  assert_eq 1 "$RC" "stale pass refused"
+  assert_contains "$(cat "$ERR_FILE")" "round order: pass round=1 is not the current round 2"
+  assert_not_contains "$(cat "$d/ledger.md")" " 01-a pass"
 }
 
 test_concurrency_gate() {
@@ -124,6 +201,7 @@ test_elapsed_implement_review_scout_plan() {
     assert_contains "$OUT" "limit elapsed: 11 minutes since "
     assert_contains "$OUT" "(Elapsed=10)"
   done
+  put "$d" "$(ago 0)" run incomplete reason=elapsed
   put "$d" "$(ago 0)" run resume
   for ev in "01-a implement round=1 agent=x" "01-a review round=1" "scout start n=1" "plan start"; do
     # shellcheck disable=SC2086
@@ -151,6 +229,44 @@ test_council_third_refused() {
   run_require "$d" council start
   assert_eq 1 "$RC" "two council done"
   assert_eq "limit councils: 2 council runs done" "$OUT" "reason"
+}
+
+test_council_start_elapsed() {
+  local d
+  d=$(new_run $'## Elapsed\n\n1\n')
+  put "$d" 2026-01-01T00:00:00Z run start branch=b base=main
+  run_require "$d" council start
+  assert_eq 1 "$RC" "council start after elapsed"
+  assert_contains "$OUT" "limit elapsed"
+}
+
+test_councils_limit_configured() {
+  local d
+  d=$(new_run $'## Councils\n\n3\n')
+  put "$d" "$(ago 1)" council done verdict=clean blockers=0
+  put "$d" "$(ago 1)" council done verdict=fix blockers=1
+  run_require "$d" council start
+  assert_eq 0 "$RC" "two done"
+  put "$d" "$(ago 1)" council done verdict=fix blockers=1
+  run_require "$d" council start
+  assert_eq 1 "$RC" "three done"
+  assert_eq "limit councils: 3 council runs done" "$OUT" "reason"
+}
+
+test_resume_without_incomplete_keeps_clock() {
+  local d
+  d=$(new_run $'## Elapsed\n\n10\n')
+  put "$d" "$(ago 11)" run start branch=b base=main
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "elapsed"
+  put "$d" "$(ago 0)" run resume
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "resume after crash keeps the clock"
+  assert_contains "$OUT" "limit elapsed"
+  put "$d" "$(ago 0)" run incomplete reason=elapsed
+  put "$d" "$(ago 0)" run resume
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 0 "$RC" "resume after incomplete resets the clock"
 }
 
 test_ungated_events_skip_policy() {
@@ -194,6 +310,8 @@ pass_run() {
 test_pass_routed_to_complete() {
   local d
   d=$(pass_run)
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  put "$d" "$(ago 1)" 09-z implement round=1 agent=x
   run_require "$d" 01-a pass round=1
   assert_eq 1 "$RC" "no verdict file"
   assert_eq "unmet: 01-a round 1: reviews/01-a-r1.json missing" "$OUT" "reason"
@@ -208,13 +326,16 @@ test_pass_routed_to_complete() {
 }
 
 test_ledger_refuses_pass_until_verdicts_pass() {
-  local d
+  local d before
   d=$(pass_run)
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  put "$d" "$(ago 1)" 01-a review round=1
+  before=$(cat "$d/ledger.md")
   RC=0
   "$SCRIPTS/ledger" "$d" 01-a pass round=1 2>"$ERR_FILE" || RC=$?
   assert_eq 1 "$RC" "refused"
   assert_contains "$(cat "$ERR_FILE")" "ledger: refused: unmet: 01-a round 1: reviews/01-a-r1.json missing" "refusal line"
-  assert_eq "" "$(cat "$d/ledger.md")" "nothing appended"
+  assert_eq "$before" "$(cat "$d/ledger.md")" "nothing appended"
   printf '{"verdict":"pass","scope":{"creep":[],"shrink":[]},"findings":[]}\n' >"$d/reviews/01-a-r1.json"
   "$SCRIPTS/ledger" "$d" 01-a pass round=1
   assert_eq 1 "$(grep -c ' 01-a pass round=1' "$d/ledger.md")" "appended once"
