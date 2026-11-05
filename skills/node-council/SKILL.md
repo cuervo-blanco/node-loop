@@ -48,7 +48,7 @@ Exit 1 means a gate refused the line (`ledger: refused: <reason>`, nothing appen
 ### 1. Open
 
 When `RUN_DIR/council/` already holds files from an earlier or interrupted council, move them into `council/run-<n>/` first, `<n>` the next free number.
-Run `"$LEDGER" "$RUN_DIR" council start`. When it is refused (`limit councils`: two councils already ran), write `RUN_DIR/council/verdict.md` with the refusal text under `## Verdict`, run nothing else, and yield `verdict: fix` with empty `verified`, `rejected` and `fix_nodes` and `report` the path of that `verdict.md`.
+Run `"$LEDGER" "$RUN_DIR" council start`. When it is refused (`limit councils`: the run's `## Councils` limit of council runs, default 2, is reached; or `limit elapsed`), write `RUN_DIR/council/verdict.md` with the refusal text under `## Verdict`, run nothing else, and yield `verdict: fix` with empty `verified`, `rejected` and `fix_nodes` and `report` the path of that `verdict.md`.
 Read `skill://node-spec` and `skill://node-spec/template.md` now; step 6 writes plan nodes in that format.
 
 Done when `council/` holds no previous `seat-N.json` and the ledger shows `council start`.
@@ -118,6 +118,7 @@ Done when every verified blocker and major belongs to exactly one fix plan node,
 
 `verdict` is `fix` when any verified blocker or major exists, else `clean`.
 Write `RUN_DIR/council/verdict.md` with these sections: `## Verdict` (one line), `## Verified` (one bullet per entry: severity, seats, file:line, claim, check), `## Rejected` (seats, claim, why), `## Creep check` (result of step 5), `## Fix plan nodes` (paths), `## Nits`.
+Each `## Verified` bullet starts with its severity word (`blocker`, `major` or `nit`) as its first word, because `complete done` parses it: a bullet whose first word is `blocker` or `major` makes the run incomplete. `## Verdict` starts with `clean` or `fix`.
 Run `"$LEDGER" "$RUN_DIR" council done verdict=<clean|fix> blockers=<verified blocker count>`.
 
 Done when `verdict.md` exists with all six sections and the ledger shows `council done`.

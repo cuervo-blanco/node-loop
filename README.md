@@ -114,11 +114,12 @@ Every agent counts: scouts, planner, implementers, reviewers and the council.
 Direct routes skip the scouts, and runs with no `council`-level plan node skip the council, so both cost less.
 Measure your first run before you budget for more.
 
-Three limits bound a run, set in your policy file (see "Policy file" under "Project configuration"):
+Four limits bound a run, set in your policy file (see "Policy file" under "Project configuration"):
 
 - `## Rounds`: implementer rounds per plan node (default 4). A plan node that fails its last round is `blocked`, nothing of it lands, and the run ends `incomplete`.
 - `## Concurrency`: plan nodes in flight at once (default 4).
-- `## Elapsed`: minutes per session, counted from the last `run start` or `run resume` (default 240). When it runs out the run ends `incomplete`; raise it in the run's `policy.md` and resume to continue.
+- `## Elapsed`: minutes per session, counted from the last `run start`, or from a `run resume` directly after an `incomplete` run (default 240). When it runs out the run ends `incomplete`; raise it in the run's `policy.md` and resume to continue.
+- `## Councils`: council runs per run (default 2).
 
 There is no usage budget: node-loop does not cap tokens or cost, because no token or cost accounting reaches the run directory. The numbers above were measured by hand.
 
@@ -228,7 +229,7 @@ Without `.node-loop/specialists/` (or with no `.md` file in it), nothing changes
 Optional.
 Commit `.node-loop/policy.md` to set the least planning and review every run in this repo gets.
 Lines before the first `## ` heading are free text.
-Only five headings exist, each optional and at most once, written exactly `## Planning`, `## Review`, `## Rounds`, `## Concurrency` and `## Elapsed`, with one line of value under each.
+Only six headings exist, each optional and at most once, written exactly `## Planning`, `## Review`, `## Rounds`, `## Concurrency`, `## Elapsed` and `## Councils`, with one line of value under each.
 
 Example, `.node-loop/policy.md`:
 
@@ -254,6 +255,10 @@ specialist
 ## Elapsed
 
 120
+
+## Councils
+
+2
 ```
 
 - `## Planning`: `direct`, `investigate` or `plan`. A run never takes a lighter route than this.
@@ -261,8 +266,9 @@ specialist
 - `## Rounds`: a positive integer, implementer rounds per plan node. Default 4.
 - `## Concurrency`: a positive integer, plan nodes in flight at once. Default 4.
 - `## Elapsed`: a positive integer, minutes per session. Default 240.
+- `## Councils`: a positive integer, council runs per run. Default 2.
 - A missing file or section means the lowest route and review level (`direct` and `standard`) and the default limits.
-- The run copies the file once at the start; edits to the repo's file during the run do not change that run. To raise a limit for a run that stopped on one, edit the copy in the run directory (`policy.md`) and resume.
+- The run copies the file once at the start; edits to the repo's file during the run do not change that run. To raise a limit for a run that stopped on one, edit the copy in the run directory (`policy.md`) and resume. The scripts read that copy even when meta.env has no `POLICY` key.
 - Preflight checks the file only when it exists and prints `policy config invalid: <problem>` for each problem (see Troubleshooting).
 - Without the file, nothing changes.
 
@@ -310,8 +316,10 @@ Setup warns when the reviewer and implementer share a provider, or when council 
 | Run refuses: detached HEAD | `git switch <branch>` first. |
 | Forge says no free port | Ports 4747 to 4767 are all taken. Close the other forge. |
 | Forge page is empty | No run exists yet. Start one with `exitnode <goal>`. |
-| `ledger: refused: limit ...` in a run | A limit stopped a step: `limit rounds` (a plan node used its `## Rounds`), `limit concurrency`, `limit elapsed` or `limit councils` (a council runs at most twice). Raise the limit in the run's `policy.md` if you want more, then `exitnode resume`. |
-| Run ended `incomplete` | Read `outcome.md` in the run directory: it lists what was unmet (a plan node not merged, a failed review, a council `fix`, a failing required check, or `limit elapsed`), and `checks/<sha>.md` holds the output of each required command. Fix the cause, then `exitnode resume`. |
+| `ledger: refused: limit ...` in a run | A limit stopped a step: `limit rounds` (a plan node used its `## Rounds`), `limit concurrency`, `limit elapsed` (also stops `council start`) or `limit councils` (the run used its `## Councils` limit, default 2). Raise the limit in the run's `policy.md` if you want more, then `exitnode resume`. |
+| `ledger: refused: round order: ...` in a run | The orchestrator named a round out of sequence (`implement` must be the next round, `pass` the current one). The orchestrator re-reads the plan node's ledger lines: a failed review with no logged `fail` gets its `fail` line first (the next `implement` is then the following round); otherwise it continues with the round named. Nothing was appended by the refusal. |
+| `ledger` exits 2 with a lock message | Another writer held `<run-dir>/.ledger.lock` for about 30 seconds, or a killed process left it behind. Make sure no run is writing, remove that directory and `exitnode resume`. |
+| Run ended `incomplete` | Read `outcome.md` in the run directory: it lists what was unmet (a plan node not merged, a failed review, a council `fix`, a failing required check, or `limit elapsed`), and `checks/<sha>.md` holds the output of each required command. A required command that modifies tracked files counts as failed. Fix the cause, then `exitnode resume`; the session clock restarts only when you resume directly after an `incomplete` run. |
 | Forge stops | The forge runs inside omp. Closing omp stops it. |
 
 ## Reporting issues

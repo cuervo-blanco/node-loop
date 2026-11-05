@@ -20,7 +20,7 @@ package.json                     name "node-loop"; omp.extensions -> ["extension
 .omp-plugin/marketplace.json     catalog for /marketplace add exit-node/node-loop
 skills/node-loop/SKILL.md        orchestrator procedure
 skills/node-loop/resume.md       resume procedure, read when the user says resume
-skills/node-loop/scripts/        preflight, run-init, ledger, require, complete, finish, check-result (fence-check + leak-check), pre-dispatch, review-package, specialists, policy (bash + git only); sections.sh (sourced helper: section, first_line, items)
+skills/node-loop/scripts/        preflight, run-init, ledger, require, complete, finish, check-result (fence-check + leak-check), pre-dispatch, review-package, specialists, policy (bash + git only); sections.sh (sourced helper: section, first_line, items); checks.sh (sourced helper: the required-command collection shared by finish and complete)
 skills/node-spec/SKILL.md        what a plan node is, sizing rules, smells
 skills/node-spec/template.md     plan node file template
 skills/node-council/SKILL.md     chair procedure: dispatch seats, verify findings
@@ -112,14 +112,15 @@ Facts from omp (`task-agent-discovery.md`, "Per-call model"): a per-call `model`
 
 Optional `.node-loop/policy.md` at the repo root of the target repo, committed. It sets the configured minimums (floors) for the planning route and the review level described in "Planning and review depth". It is independent of specialists: either, both or neither may be present.
 
-- **Format.** Lines before the first `## ` heading are free text. Only five headings are allowed, each optional and at most once, written exactly `## <Heading>` (one space after `##`, trailing whitespace allowed):
+- **Format.** Lines before the first `## ` heading are free text. Only six headings are allowed, each optional and at most once, written exactly `## <Heading>` (one space after `##`, trailing whitespace allowed):
   - `## Planning`: one non-blank line (outside HTML comments), `direct|investigate|plan`. The route floor.
   - `## Review`: one non-blank line (outside HTML comments), `standard|specialist|council`. The review level floor.
   - `## Rounds`: one positive integer line. Implementer rounds per plan node.
   - `## Concurrency`: one positive integer line. Plan nodes in flight at once.
   - `## Elapsed`: one positive integer line. Minutes per session.
-- **Defaults.** A missing file or a missing section means the floor is `direct` (planning) and `standard` (review): the lowest, so nothing is forced; the limits default to `## Rounds` 4, `## Concurrency` 4 and `## Elapsed` 240 minutes. See "Limits and completion".
-- **Snapshot.** `run-init` copies the file to `<run-dir>/policy.md` and appends `POLICY=<run-dir>/policy.md` (printf %q) to meta.env, only when the file is present; the snapshot is fixed for the run, except that a human may raise a limit in `<run-dir>/policy.md` before resuming (the orchestrator never edits it). Absent: no `POLICY=` key, no `policy.md` and unchanged preflight output; routes, review levels and limits still apply with their defaults.
+  - `## Councils`: one positive integer line. Council runs per run.
+- **Defaults.** A missing file or a missing section means the floor is `direct` (planning) and `standard` (review): the lowest, so nothing is forced; the limits default to `## Rounds` 4, `## Concurrency` 4, `## Elapsed` 240 minutes and `## Councils` 2. See "Limits and completion".
+- **Snapshot.** `run-init` copies the file to `<run-dir>/policy.md` and appends `POLICY=<run-dir>/policy.md` (printf %q) to meta.env, only when the file is present; the snapshot is fixed for the run, except that a human may raise a limit in `<run-dir>/policy.md` before resuming (the orchestrator never edits it). `policy` reads `POLICY` from meta.env and, when the key is absent, `<run-dir>/policy.md` if that file exists. Absent both: no `POLICY=` key, no `policy.md` and unchanged preflight output; routes, review levels and limits still apply with their defaults.
 - **Validation.** `policy check <policy-file>` prints one problem per line (unknown heading, duplicate heading, bad spacing in a heading, empty section, more than one value line, value outside the allowed set). Preflight, only when the file is present, prints each problem as `policy config invalid: <problem>` and then `Fix: edit .node-loop/policy.md (README "Project configuration")`. Absent: preflight output is unchanged.
 
 ## Planning and review depth
@@ -166,7 +167,7 @@ The council runs only when some plan node's effective level is `council`: `scrip
 
 ## Limits and completion
 
-Limits and completion rules are enforced by scripts, not by orchestrator prose: `ledger` calls `scripts/require` after validating a line and before appending it. On a refusal `ledger` appends nothing, prints one `ledger: refused: <reason>` line per reason on stderr and exits 1 (exit 2 stays for an invalid line).
+Limits and completion rules are enforced by scripts, not by orchestrator prose: `ledger` calls `scripts/require` after validating a line and before appending it. On a refusal `ledger` appends nothing, prints one `ledger: refused: <reason>` line per reason on stderr and exits 1 (exit 2 stays for an invalid line, and for a ledger lock `.ledger.lock` not taken within 30 seconds).
 
 ### Limits
 
@@ -176,35 +177,40 @@ Each limit comes from the run's policy snapshot (`policy limits <run-dir>`; see 
 |---|---|---|---|
 | `## Rounds` | implementer rounds per plan node; kickbacks = Rounds - 1 | 4 | `limit rounds` |
 | `## Concurrency` | plan nodes in flight at once: other plan nodes whose last event (ignoring `depth` and `escalate`) is `implement` or `review` | 4 | `limit concurrency` |
-| `## Elapsed` | minutes since the last `run start` or `run resume` line | 240 | `limit elapsed` |
+| `## Elapsed` | minutes since the session start: the last `run start`, or the last `run resume` directly after a `run incomplete` | 240 | `limit elapsed` |
+| `## Councils` | `council done` lines per run | 2 | `limit councils` |
 
-Councils are capped at two `council done` lines per run (`limit councils`), not configurable.
+The `## Councils` limit (default 2) caps the `council done` lines per run (`limit councils`).
 
 Gates, by ledger event:
 
-- `<id> implement round=K`: `limit rounds` when K > Rounds; `limit concurrency`; `limit elapsed`.
+- `<id> implement round=K`: `limit rounds` when K > Rounds; `round order` when K is not the expected round (the current round R when the last event is `implement` or `review`, a re-dispatch; otherwise R + 1); `limit concurrency`; `limit elapsed`.
 - `<id> review`, `scout start`, `plan start`: `limit elapsed`.
-- `council start`: `limit councils`.
-- `<id> pass round=K`: `unmet:` reasons from `complete pass <run-dir> <id> K` (every verdict file of the round exists and recomputes to pass).
+- `council start`: `limit councils` when `## Councils` (default 2) `council done` lines exist; `limit elapsed`.
+- `<id> pass round=K`: `round order` when K is not the plan node's current round; `unmet:` reasons from `complete pass <run-dir> <id> K` (every verdict file of the round exists and recomputes to pass).
 - `run done`: `unmet:` reasons from `complete done <run-dir>`.
 - Every other event has no gate.
 
-An elapsed refusal ends the session: the orchestrator logs `run incomplete reason=elapsed`; a human may raise `## Elapsed` in `<run-dir>/policy.md` and resume, and `run resume` starts a new session for the clock.
+An elapsed refusal ends the session: the orchestrator logs `run incomplete reason=elapsed`; a human may raise `## Elapsed` in `<run-dir>/policy.md` and resume. The session clock starts at the last `run start`, or at the last `run resume` that directly follows a `run incomplete` (among `run` lines); a `run resume` at any other time keeps the running session's clock.
+
+Round order refusals: `round order: implement round=<K> is not the next round <N>` and `round order: pass round=<K> is not the current round <R>`. The orchestrator re-reads the plan node's last `implement`, `review` and `fail` lines. A failed review with no logged `fail round=<R>` line needs that `fail` first (the next `implement` is then round R+1, so repeated failures count against `## Rounds`); otherwise it continues with the round the reason names. It never edits the ledger to get past a refusal.
+
+The ledger serialises gate plus append under the lock directory `<run-dir>/.ledger.lock`, so two concurrent writers cannot both pass a gate against the same state; `ledger` exits 2 when the lock is not taken within its bounded wait (about 30 seconds), and a lock left by a killed process is never broken automatically: the run stops for a human.
 
 ### Done requirements
 
 `run done` is accepted only when `complete done` finds all of these met (each unmet one is listed as `unmet: <reason>`):
 
 1. A `plan approved` line exists.
-2. Every plan node file's last event (ignoring `depth` and `escalate`) is `merged`.
+2. Every plan node file's last event (ignoring `depth` and `escalate`) is `merged`, and every id with a `queued` ledger line is a required plan node even when its file is missing.
 3. Every commit of `BASE_SHA..RUN_BRANCH` has a subject `<id>: ...` of a known plan node, and each id has as many such commits as `merged` lines.
-4. Each landing commit has the same stable patch-id as the range its round's review package names, and the last landing of each id recomputes to a passing verdict.
-5. The council decision follows the last `merged` line: `policy council` says `run` needs `council done verdict=clean blockers=0`, `skip` needs `council skipped`; `council done verdict=fix` is unmet either way.
-6. The last `run checks` line follows the last `merged` line, its sha is the `RUN_BRANCH` HEAD and `failed` is 0.
+4. Each landing commit has the same stable patch-id (`git patch-id --verbatim`) as the range its round's review package names, and the last landing of each id recomputes to a passing verdict.
+5. The council decision follows the last `merged` line: `policy council` says `run` needs a `council done` line with `verdict=clean blockers=0` and a `council/verdict.md` whose `## Verdict` first line starts `clean` and with no `## Verified` bullet whose first word is `blocker` or `major` (`complete done` recomputes this from the file; the ledger keys alone are not enough), `skip` needs `council skipped`; `council done verdict=fix` is unmet either way.
+6. `checks/<RUN_BRANCH HEAD sha>.md` exists (written by `finish`) and records `exit 0` for every required command, collected by the shared helper `scripts/checks.sh` (sourced by `finish` and `complete`); the last `run checks` line follows the last `merged` line, its sha is the `RUN_BRANCH` HEAD and `failed` is 0. `finish` runs each required command in a throwaway clone and counts one that modifies tracked files, or moves HEAD, as failed.
 
 ### Finish
 
-`finish <run-dir>` runs the required commands (brief `## Checks`, every plan node `## Acceptance` command, each routed specialist's `## Verify`) in a throwaway worktree at the `RUN_BRANCH` HEAD, writes `checks/<sha>.md`, logs `run checks sha=<sha> failed=<n>`, then logs `run done` when `complete done` finds nothing unmet, else `run incomplete reason=requirements`. It writes `outcome.md` and prints `OUTCOME=done|incomplete`. An incomplete run can be resumed: fix what the outcome lists, `run resume`, then `finish` again.
+`finish <run-dir>` runs the required commands (brief `## Checks`, every plan node `## Acceptance` command, each routed specialist's `## Verify`) in a throwaway clone at the `RUN_BRANCH` HEAD, writes `checks/<sha>.md`, logs `run checks sha=<sha> failed=<n>`, then logs `run done` when `complete done` finds nothing unmet, else `run incomplete reason=requirements`. It writes `outcome.md` and prints `OUTCOME=done|incomplete`. An incomplete run can be resumed: fix what the outcome lists, `run resume`, then `finish` again.
 
 ### Usage budgets
 
@@ -357,7 +363,7 @@ One event per line, written only by `scripts/ledger`:
 | council | `start`, `verify`, `done` (verdict=clean\|fix, blockers), `skipped` (no keys; text = reason) |
 | seat-N | `start`, `done` (findings) |
 
-`round` starts at 1. A `fail`/`fence` event is a kickback; the next `implement` carries `round+1`. Cap: `## Rounds` (default 4, so three kickbacks); `ledger` refuses an `implement` with a round above it (exit 1, `ledger: refused: limit rounds ...`), and a plan node that fails its last round is written `blocked`. `ledger` exits 0 on append, 1 on a refusal by a gate (see "Limits and completion"), 2 on an invalid line. A `run` `blocked` event and a plan node ruling event do not exist: `ledger` exits 2 on them.
+`round` starts at 1. A `fail`/`fence` event is a kickback; the next `implement` carries `round+1`. Cap: `## Rounds` (default 4, so three kickbacks); `ledger` refuses an `implement` with a round above it (exit 1, `ledger: refused: limit rounds ...`), and a plan node that fails its last round is written `blocked`. `ledger` exits 0 on append, 1 on a refusal by a gate (see "Limits and completion"), 2 on an invalid line or a ledger lock held too long. A `run` `blocked` event and a plan node ruling event do not exist: `ledger` exits 2 on them.
 
 Value sets: `route` mode and min are in `direct|investigate|plan` (text = reason); `depth` level and min are in `standard|specialist|council`, reviewers is an integer >= 1; `escalate` level is `specialist|council` and its text (the focus) is required: `ledger` exits 2 on an `escalate` with no text or whitespace-only text, since a level raise without a focus can never resolve. `depth` is written after `queued` and again after every `escalate`; `route` is written at the start of step 3 and again when the planner escalates. `council skipped` replaces the council's `start`/`done` events for the run.
 
@@ -383,17 +389,17 @@ Example:
 |---|---|---|
 | `preflight` | `preflight` | prints `ok` or each problem + `Run: exitnode setup`; exit 1 on problems |
 | `run-init` | `run-init "<goal>"` (in target repo) | refuses dirty tree or detached HEAD; creates run dir + `RUN_BRANCH=node-loop/<run-id>` from HEAD and checks it out; writes `goal.md`, `meta.env`, empty files; ledger `run start`; prints run dir abs path |
-| `ledger` | `ledger <run-dir> <subject> <event> [k=v...] [-- text]` | validates subject/event/keys against the grammar, then asks `require` whether the line may be appended; appends; exit 0 appended, 1 refused (one `ledger: refused: <reason>` line per reason on stderr, nothing appended), 2 invalid |
+| `ledger` | `ledger <run-dir> <subject> <event> [k=v...] [-- text]` | validates subject/event/keys against the grammar, then asks `require` whether the line may be appended, all under the lock `<run-dir>/.ledger.lock`; appends; exit 0 appended, 1 refused (one `ledger: refused: <reason>` line per reason on stderr, nothing appended), 2 invalid line or lock not taken within 30 seconds |
 | `fence-check` | `fence-check <node-file> <base> <head> [heading]` | prints each changed path outside the list items under `## <heading>` (default `Fence`); exit 1 if any, 0 if clean |
 | `review-package` | `review-package <run-dir> <node-id> <round> <base> <head>` | writes `reviews/<id>-r<round>.md` and `.patch`; prints the `.md` path |
 | `leak-check` | `leak-check <run-dir> <node-id> <round>` | REPO clean: exit 0, silent; leak: writes `reviews/<id>-r<round>-leak.patch`, prints the leaked paths, stashes them as `node-loop-leak-<id>-r<round>`; exit 1 on leak, 2 on usage or input error |
 | `check-result` | `check-result <run-dir> <node-id> <round> <base> <head>` | runs `leak-check`, then `fence-check` on `base..head`; when `specialists route` prints `SPECIALIST=`, also `fence-check <that file> <base> <head> Owns`; on a violation writes one `fence` ledger line for the sorted, de-duplicated union of paths, captures `reviews/<id>-r<round>.patch`, prints the paths; exit 0 clean, 1 violation (kick back), 2 usage or input error or stash failure or `specialists route` exit 1 |
 | `pre-dispatch` | `pre-dispatch <run-dir> <wave>` | REPO clean: exit 0, silent; dirty: stashes everything as `node-loop-orchestrator-wave<W>`, writes `run dirty wave=<W> paths=<count>`, prints the paths, exit 0; exit 2 on usage or failed stash |
 | `specialists` | `specialists check <specialists-dir> <repo-root>`, `specialists models <specialists-dir>`, `specialists route <run-dir> <node-id>` | see "Project configuration"; exit 0 ok, 1 problem, 2 usage |
-| `policy` | `policy check <policy-file>`, `policy plan <run-dir> <route>`, `policy review <run-dir> <node-id>`, `policy council <run-dir>`, `policy limits <run-dir>` | reads `POLICY` from `<run-dir>/meta.env` (unset = lowest floors, default limits). `check`: one problem per line; exit 0 silent when valid, 1 on problems, 2 on usage or missing file. `plan`: prints `MODE=<max(route, floor)>` and `MIN=<floor>`; exit 0, 2 on usage, unknown route or invalid snapshot. `review`: effective level = max(declared, floor, highest `escalate` level for the id in `ledger.md`); prints `LEVEL=`, `MIN=`, `REVIEWERS=<1 + distinct focuses>`, then one `FOCUS=<text>` per distinct focus (`## Review` items, then escalate texts in ledger order; duplicate focuses are dropped, first occurrence wins); exit 1 with a stderr message on an invalid declared level or a focus/level mismatch, 2 on usage, bad id or missing plan node file. `council`: prints `run` when any `nodes/*.md` resolves to `council`, else `skip` (no plan nodes: `skip`); exit 1 when any plan node fails `review`, 2 on usage. `limits`: prints `ROUNDS=<n>`, `CONCURRENCY=<n>`, `ELAPSED=<minutes>` (defaults 4, 4, 240); exit 0, 2 on usage, missing run dir, missing `POLICY` file or invalid snapshot |
-| `require` | `require <run-dir> <subject> <event> [k=v...]` | read-only limit gate called by `ledger` (see "Limits and completion"); stdout one reason per line (`limit rounds:`, `limit concurrency:`, `limit elapsed:`, `limit councils:`, or the `unmet:` lines of `complete`); exit 0 allowed, 1 refused, 2 usage or input error. Events with no gate exit 0 without reading the policy |
+| `policy` | `policy check <policy-file>`, `policy plan <run-dir> <route>`, `policy review <run-dir> <node-id>`, `policy council <run-dir>`, `policy limits <run-dir>` | reads `POLICY` from `<run-dir>/meta.env`; with no `POLICY` key it reads `<run-dir>/policy.md` when that file exists, else uses the lowest floors and default limits. `check`: one problem per line; exit 0 silent when valid, 1 on problems, 2 on usage or missing file. `plan`: prints `MODE=<max(route, floor)>` and `MIN=<floor>`; exit 0, 2 on usage, unknown route or invalid snapshot. `review`: effective level = max(declared, floor, highest `escalate` level for the id in `ledger.md`); prints `LEVEL=`, `MIN=`, `REVIEWERS=<1 + distinct focuses>`, then one `FOCUS=<text>` per distinct focus (`## Review` items, then escalate texts in ledger order; duplicate focuses are dropped, first occurrence wins); exit 1 with a stderr message on an invalid declared level or a focus/level mismatch, 2 on usage, bad id or missing plan node file. `council`: prints `run` when any `nodes/*.md` resolves to `council`, else `skip` (no plan nodes: `skip`); exit 1 when any plan node fails `review`, 2 on usage. `limits`: prints `ROUNDS=<n>`, `CONCURRENCY=<n>`, `ELAPSED=<minutes>`, `COUNCILS=<n>` (defaults 4, 4, 240, 2); exit 0, 2 on usage, missing run dir, missing `POLICY` file or invalid snapshot |
+| `require` | `require <run-dir> <subject> <event> [k=v...]` | read-only limit gate called by `ledger` (see "Limits and completion"); stdout one reason per line (`limit rounds:`, `limit concurrency:`, `limit elapsed:`, `limit councils:`, `round order:`, or the `unmet:` lines of `complete`); exit 0 allowed, 1 refused, 2 usage or input error. Events with no gate exit 0 without reading the policy |
 | `complete` | `complete pass <run-dir> <node-id> <round>`, `complete done <run-dir>` | read-only gates called through `require`; stdout one `unmet: <reason>` line per problem (verdict files of the round; done requirements 1-6); exit 0 met, 1 unmet, 2 usage or input error |
-| `finish` | `finish <run-dir>` | runs the required commands at `RUN_BRANCH` HEAD in a throwaway worktree, writes `checks/<sha>.md` and `outcome.md`, logs `run checks` then `run done` or `run incomplete reason=requirements`; stdout the `unmet:` lines then `OUTCOME=done\|incomplete`; exit 0 done, 1 incomplete, 2 usage or input error (including a brief without a `## Checks` command) |
+| `finish` | `finish <run-dir>` | runs the required commands at `RUN_BRANCH` HEAD, each in a throwaway clone, writes `checks/<sha>.md` and `outcome.md`, logs `run checks` then `run done` or `run incomplete reason=requirements`; stdout the `unmet:` lines then `OUTCOME=done\|incomplete`; exit 0 done, 1 incomplete, 2 usage or input error (including a brief without a `## Checks` command) |
 
 `sections.sh` is sourced, not executable (`. "$SCRIPT_DIR/sections.sh"`): `section <file> <heading>` (lines after `## <heading>` up to the next `## `, HTML comments skipped), `first_line <file> <heading>`, `items <file> <heading>` (full text of each `- ` item outside HTML comments, `- ` stripped, trimmed). `specialists` and `policy` source it; no script has a second section parser.
 
@@ -408,7 +414,7 @@ Example:
 7. Pass: cherry-pick the branch commits onto `RUN_BRANCH`, append Exposes to `contracts.md`, ledger `merged`. Cherry-pick conflict = kickback on the new base with `CONFLICT_PATHS`.
 8. Fail: while round < `## Rounds`, a new fresh `node-implementer` (never revive the old agent), round+1. It gets exactly one findings key: `PREV_VERDICT` (review fail; the comma-joined list of the failing verdict JSON paths), `FENCE_VIOLATIONS` (fence, ownership or leak), `CONFLICT_PATHS` (cherry-pick conflict), or none for an empty diff; plus `PREV_PATCH` when a diff exists; plus the same `SPECIALIST` and `model` as round 1. Nits never kick back; they go to `report.md`.
 9. A plan node that fails round `## Rounds` is `blocked` (ledger `blocked round=K`) and nothing of it lands; plan nodes that depend on it never start. The run goes on with the plan nodes that can still land and ends incomplete at step 11, because `complete done` lists the unmerged plan node. No agent ruling lands failed work.
-10. All plan nodes merged: `policy council <run-dir>` decides. `skip` (no plan node resolves to `council`, or no plan nodes): ledger `council skipped -- <reason>` and go to step 11. `run`: `council-chair` (not isolated) reviews `BASE_SHA..RUN_BRANCH`; its context carries `SPECIALISTS` and `POLICY` when meta.env has them. `verdict: fix` → its fix nodes (each with a `## Review` section, and `## Specialist` in a run with `SPECIALISTS`, routed with `specialists route` like any plan node) enter the loop as a new wave; second council run after fixes; a second `fix` ends the run incomplete (`council start` is refused a third time, and `complete done` lists the `fix` verdict). A `policy council` exit 1 stops the run for a human.
+10. All plan nodes merged: `policy council <run-dir>` decides. `skip` (no plan node resolves to `council`, or no plan nodes): ledger `council skipped -- <reason>` and go to step 11. `run`: `council-chair` (not isolated) reviews `BASE_SHA..RUN_BRANCH`; its context carries `SPECIALISTS` and `POLICY` when meta.env has them. `verdict: fix` → its fix nodes (each with a `## Review` section, and `## Specialist` in a run with `SPECIALISTS`, routed with `specialists route` like any plan node) enter the loop as a new wave, then the council runs again while `council start` is allowed; once the `## Councils` limit (default 2) of `council done` lines is reached, `council start` is refused with `limit councils` and the run goes to step 11, which ends incomplete (`complete done` lists the `fix` verdict). A `council start` refused for `limit elapsed` reaches the orchestrator as a chair `verdict: fix` with empty `fix_nodes`; it then logs `run incomplete reason=elapsed`. A `policy council` exit 1 stops the run for a human.
 11. Run `finish <run-dir>`, which runs the required checks at the final revision and logs `run done` or `run incomplete reason=requirements`. Write `report.md` with seven sections in this order: `## Result` (names the route and the council verdict or `skipped`), `## Decisions` (the ledger's `plan route`, `depth`, `escalate` and `council skipped|done` lines), merged plan nodes, `## Outcome` (the contents of `outcome.md`), nits, parking and council result.
 
 Progress: the orchestrator mirrors the ledger into the omp `todo` list (phases Scout, Plan, Wave N with one item per plan node, Council, Finish) and posts a 3-line status every ~5 minutes during long waves.

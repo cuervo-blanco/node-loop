@@ -17,9 +17,11 @@ Terms (plan node, fence, creep, shrink, kickback, wave) are defined in `skill://
   - `limit concurrency`: dispatch the plan node when a slot frees.
   - `limit rounds`: the plan node is out of rounds; go to step 9.
   - `limit elapsed`: stop dispatching, write `$RUN/report.md` with only a `## Result` section (goal, `RUN_BRANCH`, the plan nodes' states from the ledger, and the refusal reason; `outcome.md` may not exist, so do not run step 11), run `scripts/ledger "$RUN" run incomplete reason=elapsed -- <reason>` (the one run-level line you write by hand), and tell the user to resume later (the clock restarts at `run resume`).
-  - `limit councils`: no further council runs; go to step 11.
-  - a refused `pass`: run `scripts/ledger "$RUN" <id> fail round=<K> blockers=<count> majors=0 -- <the unmet reasons>` and go to step 8.
+  - `limit councils`: no further council runs; go to step 11. The chair, not you, runs `council start`: when it yields `verdict: fix` with empty `fix_nodes` and its `council/verdict.md` `## Verdict` text carries `limit elapsed` or `limit councils`, step 10 acts on that reason as here.
+  - `round order`: your round number is out of sequence (`implement round=<K> is not the next round <N>`, `pass round=<K> is not the current round <R>`). Re-read the plan node's ledger lines (its last `implement`, `review` and `fail` events). A review that failed without a logged `fail` needs its `fail round=<R>` line first (the next `implement` is then round R+1); otherwise use the round the reason names. Never edit the ledger, and do not guess a round twice.
+  - a refused `pass` whose reasons are `unmet:` lines: run `scripts/ledger "$RUN" <id> fail round=<K> blockers=<count> majors=0 -- <the unmet reasons>` and go to step 8. A `pass` refused for `round order` is handled by the `round order` bullet, never logged as `fail`.
   - a refused `run done` cannot happen through step 11, which uses `scripts/finish`.
+  - exit 2 with a message about `.ledger.lock` (this exit 2 is not an invalid line, so do not rerun it): another writer holds the ledger lock (or a killed process left it); stop and tell the user, who removes `$RUN/.ledger.lock` once nothing else is writing.
 - **Paths only.** An agent's `context` and `task` carry `KEY=value` lines of absolute paths and short values, plus at most one instruction sentence. Agents read the files themselves; scout output, file contents and this conversation stay out of their prompts.
 - **Fresh agents.** Every dispatch is a new agent with a new name. Kickbacks go to a fresh implementer; finished agents are never messaged or revived.
 - **Main checkout.** Scouts and the planner run in REPO without isolation, so they never run the target project's code or tests; only implementers run them, in their own checkouts.
@@ -163,10 +165,10 @@ Runs when every plan node is merged, blocked, or `queued` behind a blocked plan 
 The chair writes the `council` and `seat-N` ledger lines itself.
 
 - `verdict: clean`: go to step 11.
-- `verdict: fix`: queue each fix plan node with `scripts/ledger "$RUN" <id> queued wave=<next W> deps=<a,b or ->`, resolve it with `scripts/policy review "$RUN" <id>` and log `depth` as in step 4 (exit 1: stop and ask the user, since no planner is left to correct it), append its `Wave W` phase, and run it through steps 5 to 9. When those merge, run the council a second time. After a second council `fix` no third council runs (the ledger refuses `council start` with `limit councils`): go to step 11, which ends the run incomplete because the council is not clean; list the remaining verified findings in `report.md`.
+- `verdict: fix`: first read `council/verdict.md`: when `fix_nodes` is empty and its `## Verdict` text carries `limit elapsed`, the chair's `council start` was refused for time, so do not dispatch another chair: write `$RUN/report.md` with only a `## Result` section as in the `limit elapsed` rule of the ground rules, run `scripts/ledger "$RUN" run incomplete reason=elapsed -- <reason>` and tell the user to resume later; when it carries `limit councils`, go to step 11. Otherwise queue each fix plan node with `scripts/ledger "$RUN" <id> queued wave=<next W> deps=<a,b or ->`, resolve it with `scripts/policy review "$RUN" <id>` and log `depth` as in step 4 (exit 1: stop and ask the user, since no planner is left to correct it), append its `Wave W` phase, and run it through steps 5 to 9. When those merge, run the council again while the ledger allows it. Once `## Councils` council runs are done (default 2) no further council runs (the ledger refuses `council start` with `limit councils`): go to step 11, which ends the run incomplete because the council is not clean; list the remaining verified findings in `report.md`.
   Before queueing, in a run with `SPECIALISTS`, run `scripts/specialists route "$RUN" <id>` for every fix plan node and dispatch it with the `SPECIALIST` and `model` additions of step 5. Exit 1: stop and ask the user, since no planner is left to correct the fix plan node.
 
-Done when the ledger shows a `council done` line after the last merge (at most two council runs), or a `council skipped` line.
+Done when the ledger shows a `council done` line after the last merge (at most `## Councils` council runs), or a `council skipped` line.
 
 ### 11. Finish
 
