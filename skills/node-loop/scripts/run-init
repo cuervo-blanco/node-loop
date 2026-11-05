@@ -94,7 +94,6 @@ if [ -f "$repo/.node-loop/policy.md" ]; then
 fi
 : >"$run_dir/contracts.md"
 : >"$run_dir/parking.md"
-: >"$run_dir/rulings.md"
 : >"$run_dir/ledger.md"
 
 short_sha=$(git rev-parse --short "$base_sha")

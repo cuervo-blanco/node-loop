@@ -106,4 +106,46 @@ test_escalate_accepts_and_rejects() {
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=specialist -- "  ")" "escalate with whitespace-only text rejected"
 }
 
+test_run_incomplete() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" run incomplete reason=elapsed -- out of time
+  assert_contains "$(last_line "$d")" ' run incomplete reason=elapsed -- out of time'
+  "$SCRIPTS/ledger" "$d" run incomplete reason=requirements
+  assert_contains "$(last_line "$d")" ' run incomplete reason=requirements'
+  assert_eq 2 "$(ledger_rc "$d" run incomplete)" "missing reason"
+  assert_eq 2 "$(ledger_rc "$d" run incomplete reason=limit)" "bad reason"
+  assert_eq 2 "$(ledger_rc "$d" run blocked)" "run blocked removed"
+}
+
+test_run_resume() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" run resume
+  assert_contains "$(last_line "$d")" ' run resume'
+  assert_eq 2 "$(ledger_rc "$d" run resume x=1)" "resume takes no keys"
+}
+
+test_run_checks() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" run checks sha=0123abc failed=0
+  assert_contains "$(last_line "$d")" ' run checks sha=0123abc failed=0'
+  "$SCRIPTS/ledger" "$d" run checks sha=0123456789abcdef0123456789abcdef01234567 failed=2
+  assert_contains "$(last_line "$d")" ' failed=2'
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=XYZ1234 failed=0)" "non-hex sha"
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=ABCDEF1 failed=0)" "uppercase sha"
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=abc failed=0)" "short sha"
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=0123456789abcdef0123456789abcdef012345678 failed=0)" "41-char sha"
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=0123abc failed=-1)" "negative failed"
+  assert_eq 2 "$(ledger_rc "$d" run checks sha=0123abc)" "missing failed"
+  assert_eq 2 "$(ledger_rc "$d" run checks failed=0)" "missing sha"
+}
+
+test_ruled_removed() {
+  local d
+  d=$(new_run)
+  assert_eq 2 "$(ledger_rc "$d" 01-a ruled round=4 findings=1)" "ruled removed"
+}
+
 run_tests
