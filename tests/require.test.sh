@@ -160,8 +160,8 @@ test_ungated_events_skip_policy() {
   run_require "$d" 01-a queued wave=1 deps=none
   assert_eq 0 "$RC" "queued"
   assert_eq "" "$OUT$ERR" "silent"
-  run_require "$d" 01-a pass round=1
-  assert_eq 0 "$RC" "pass is not gated here"
+  run_require "$d" 01-a merged commits=1
+  assert_eq 0 "$RC" "merged is not gated"
 }
 
 test_invalid_policy_exits_2() {
@@ -180,6 +180,44 @@ test_usage_errors() {
   assert_eq 2 "$RC" "missing run dir"
   run_require "$d" 01-a implement agent=x
   assert_eq 2 "$RC" "implement without round"
+}
+
+# pass_run: print a run dir holding plan node 01-a at level standard.
+pass_run() {
+  local d
+  d=$(new_run)
+  mkdir "$d/nodes" "$d/reviews"
+  printf '# 01-a: x\n\n## Review\n\nstandard\n' >"$d/nodes/01-a.md"
+  printf '%s\n' "$d"
+}
+
+test_pass_routed_to_complete() {
+  local d
+  d=$(pass_run)
+  run_require "$d" 01-a pass round=1
+  assert_eq 1 "$RC" "no verdict file"
+  assert_eq "unmet: 01-a round 1: reviews/01-a-r1.json missing" "$OUT" "reason"
+  printf '{"verdict":"pass","scope":{"creep":[],"shrink":[]},"findings":[]}\n' >"$d/reviews/01-a-r1.json"
+  run_require "$d" 01-a pass round=1
+  assert_eq 0 "$RC" "passing verdict"
+  assert_eq "" "$OUT" "stdout"
+  run_require "$d" 01-a pass
+  assert_eq 2 "$RC" "pass without round"
+  run_require "$d" 09-z pass round=1
+  assert_eq 2 "$RC" "missing plan node file"
+}
+
+test_ledger_refuses_pass_until_verdicts_pass() {
+  local d
+  d=$(pass_run)
+  RC=0
+  "$SCRIPTS/ledger" "$d" 01-a pass round=1 2>"$ERR_FILE" || RC=$?
+  assert_eq 1 "$RC" "refused"
+  assert_contains "$(cat "$ERR_FILE")" "ledger: refused: unmet: 01-a round 1: reviews/01-a-r1.json missing" "refusal line"
+  assert_eq "" "$(cat "$d/ledger.md")" "nothing appended"
+  printf '{"verdict":"pass","scope":{"creep":[],"shrink":[]},"findings":[]}\n' >"$d/reviews/01-a-r1.json"
+  "$SCRIPTS/ledger" "$d" 01-a pass round=1
+  assert_eq 1 "$(grep -c ' 01-a pass round=1' "$d/ledger.md")" "appended once"
 }
 
 run_tests

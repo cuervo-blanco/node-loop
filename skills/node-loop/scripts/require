@@ -7,6 +7,7 @@
 #                            depth and escalate, is implement or review >= CONCURRENCY), limit elapsed
 #   <id> review              limit elapsed
 #   scout start, plan start  limit elapsed
+#   <id> pass round=K        delegated to `complete pass <run-dir> <id> K`: its unmet lines and exit code are returned as they are
 #   council start            limit councils (two `council done` lines already in the ledger)
 # Elapsed: the session starts at the last `run start` or `run resume` line (none: no gate); refused when the whole
 # minutes since then are >= ELAPSED. The timestamp is converted with awk integer arithmetic (days from civil), never with date flags.
@@ -42,6 +43,22 @@ fi
 gate=none
 case "$event" in
   implement) [ "$is_node" -eq 1 ] && gate=implement ;;
+  pass)
+    if [ "$is_node" -eq 1 ]; then
+      round=""
+      for arg in "$@"; do
+        case "$arg" in
+          round=*) round=${arg#round=} ;;
+        esac
+      done
+      case "$round" in
+        "" | *[!0-9]*) usage "pass requires round=<integer>" ;;
+      esac
+      rc=0
+      "$SCRIPT_DIR/complete" pass "$run_dir" "$subject" "$round" || rc=$?
+      exit "$rc"
+    fi
+    ;;
   review) [ "$is_node" -eq 1 ] && gate=elapsed ;;
   start)
     case "$subject" in

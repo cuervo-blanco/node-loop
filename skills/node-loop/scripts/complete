@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# complete: read-only gate that decides whether a plan node round may land as `pass` (and, later, whether the run is done).
+#
+# Usage: complete pass <run-dir> <node-id> <round>
+# pass: every verdict file of the round exists and recomputes to pass. The files are reviews/<id>-r<K>.json plus
+#   reviews/<id>-r<K>-f<N>.json for N = 1..m, m being the number of FOCUS= lines of `policy review <run-dir> <id>`.
+#   A file's own "verdict" field is ignored: the verdict is recomputed from the findings, without jq. The file is
+#   flattened to one line; it fails when it has a "severity" of blocker or major, or a non-empty scope.creep or scope.shrink
+#   array; a file without a "creep" or a "shrink" array is not a reviewer verdict.
+# Output: one `unmet: <reason>` line per problem on stdout.
+# Exit codes: 0 all met, 1 unmet, 2 usage or input error (bad id or round, missing run dir or plan node file, policy review exit 2).
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+NODE_RE='^[0-9]{2}-[a-z0-9-]+$'
+
+usage() {
+  printf 'complete: %s\n' "$1" >&2
+  printf '%s\n' "usage: complete pass <run-dir> <node-id> <round>" >&2
+  exit 2
+}
+
+# count_matches <extended-regex>: read one line on stdin, print how many times the pattern occurs.
+count_matches() {
+  { grep -oE "$1" || true; } | wc -l | tr -d '[:space:]'
+}
+
+# A string literal, an array of string literals, and the scope object made only of such arrays (no nested braces to balance).
+STR_RE='"([^"\\]|\\.)*"'
+ARR_RE='\[[[:space:]]*('"$STR_RE"'([[:space:]]*,[[:space:]]*'"$STR_RE"')*)?[[:space:]]*\]'
+SCOPE_RE='"scope"[[:space:]]*:[[:space:]]*\{([[:space:]]*"[a-z]+"[[:space:]]*:[[:space:]]*'"$ARR_RE"'[[:space:]]*,?)*[[:space:]]*\}'
+
+# verdict_problem <run-dir> <id> <round> <file relative to the run dir>: print the unmet line for one verdict file, or nothing when it passes.
+# A quote preceded by a backslash never matches a key pattern, so text quoted inside a claim cannot count as a finding.
+verdict_problem() {
+  local run_dir=$1 id=$2 round=$3 rel=$4 flat scope blockers majors key total empty creep=0 shrink=0 unreadable=0 detail
+  if [ ! -f "$run_dir/$rel" ]; then
+    printf 'unmet: %s round %s: %s missing\n' "$id" "$round" "$rel"
+    return 0
+  fi
+  flat=$(tr '\n\r' '  ' <"$run_dir/$rel")
+  # Only a "scope" object holding string arrays counts for creep/shrink; same-named keys elsewhere are ignored.
+  scope=$(printf '%s' "$flat" | { grep -oE "$SCOPE_RE" || true; })
+  for key in creep shrink; do
+    total=$(printf '%s' "$scope" | count_matches "\"$key\"[[:space:]]*:[[:space:]]*\\[")
+    empty=$(printf '%s' "$scope" | count_matches "\"$key\"[[:space:]]*:[[:space:]]*\\[[[:space:]]*\\]")
+    if [ "$total" -eq 0 ]; then
+      unreadable=1
+    elif [ "$total" -gt "$empty" ]; then
+      case "$key" in
+        creep) creep=1 ;;
+        shrink) shrink=1 ;;
+      esac
+    fi
+  done
+  if [ "$unreadable" -eq 1 ]; then
+    printf 'unmet: %s round %s: %s is not a reviewer verdict\n' "$id" "$round" "$rel"
+    return 0
+  fi
+  blockers=$(printf '%s' "$flat" | count_matches '"severity"[[:space:]]*:[[:space:]]*"blocker"')
+  majors=$(printf '%s' "$flat" | count_matches '"severity"[[:space:]]*:[[:space:]]*"major"')
+  if [ "$blockers" -gt 0 ] || [ "$majors" -gt 0 ] || [ "$creep" -eq 1 ] || [ "$shrink" -eq 1 ]; then
+    detail="$blockers blockers, $majors majors"
+    [ "$creep" -eq 0 ] || detail="$detail, creep"
+    [ "$shrink" -eq 0 ] || detail="$detail, shrink"
+    printf 'unmet: %s round %s: %s fails (%s)\n' "$id" "$round" "$rel" "$detail"
+  fi
+  return 0
+}
+
+# check_round <run-dir> <id> <round>: print every unmet line of one round; return 0 when none, 1 otherwise, exit 2 on input errors.
+check_round() {
+  local run_dir=$1 id=$2 round=$3 out err_file rc=0 n i=1 lines line
+  err_file=$(mktemp)
+  out=$("$SCRIPT_DIR/policy" review "$run_dir" "$id" 2>"$err_file") || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    exit 2
+  fi
+  if [ "$rc" -ne 0 ]; then
+    line=$(sed -n '1p' "$err_file")
+    rm -f "$err_file"
+    printf 'unmet: %s: policy review failed: %s\n' "$id" "$line"
+    return 1
+  fi
+  rm -f "$err_file"
+  n=$(printf '%s\n' "$out" | { grep -c '^FOCUS=' || true; })
+  lines=$(verdict_problem "$run_dir" "$id" "$round" "reviews/$id-r$round.json")
+  while [ "$i" -le "$n" ]; do
+    line=$(verdict_problem "$run_dir" "$id" "$round" "reviews/$id-r$round-f$i.json")
+    if [ -n "$line" ]; then
+      lines="${lines:+$lines$'\n'}$line"
+    fi
+    i=$((i + 1))
+  done
+  if [ -n "$lines" ]; then
+    printf '%s\n' "$lines"
+    return 1
+  fi
+  return 0
+}
+
+[ "$#" -ge 1 ] || usage "expected a subcommand"
+sub=$1
+shift
+case "$sub" in
+  pass)
+    [ "$#" -eq 3 ] || usage "pass expects <run-dir> <node-id> <round>"
+    [ -d "$1" ] || usage "run dir not found: $1"
+    [[ "$2" =~ $NODE_RE ]] || usage "invalid plan node id: $2"
+    case "$3" in
+      "" | *[!0-9]*) usage "round must be an integer: $3" ;;
+    esac
+    rc=0
+    check_round "$1" "$2" "$3" || rc=$?
+    exit "$rc"
+    ;;
+  *) usage "unknown subcommand: $sub" ;;
+esac
