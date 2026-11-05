@@ -739,6 +739,35 @@ test_done_verdict_md_needs_verified_section() {
   assert_eq "" "$OUT" "empty section stdout"
 }
 
+test_done_verdict_md_fails_closed() {
+  local d line
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=clean blockers=0
+  verdict_raw "$d" '- (blocker) a.sh:1 bad'
+  run_complete done "$d"
+  assert_eq 1 "$RC" "parenthesised blocker exit"
+  assert_eq "unmet: council verdict.md lists unresolved blocker or major findings" "$OUT" "parenthesised blocker stdout"
+  for line in '- severity: blocker a.sh:2' 'major: a.sh:3 x' '| major | a.sh:3 | x |'; do
+    verdict_raw "$d" "$line"
+    run_complete done "$d"
+    assert_eq 1 "$RC" "exit for $line"
+    assert_eq "unmet: council verdict.md has a ## Verified entry without a severity word" "$OUT" "stdout for $line"
+  done
+  verdict_raw "$d" 'None'
+  run_complete done "$d"
+  assert_eq 0 "$RC" "none exit"
+  assert_eq "" "$OUT" "none stdout"
+  verdict_raw "$d" $'- nit, [1], a.sh:3, x\n  continued on a second line'
+  run_complete done "$d"
+  assert_eq 0 "$RC" "continuation exit"
+  assert_eq "" "$OUT" "continuation stdout"
+  verdict_raw "$d" ''
+  run_complete done "$d"
+  assert_eq 0 "$RC" "empty section exit"
+  assert_eq "" "$OUT" "empty section stdout"
+}
+
 test_done_verdict_md_large_clean() {
   local d i
   d=$(done_run $'council\n- scope')

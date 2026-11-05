@@ -118,7 +118,7 @@ Done when every verified blocker and major belongs to exactly one fix plan node,
 
 `verdict` is `fix` when any verified blocker or major exists, else `clean`.
 Write `RUN_DIR/council/verdict.md` with these sections: `## Verdict` (one line), `## Verified` (one bullet per entry: severity, seats, file:line, claim, check), `## Rejected` (seats, claim, why), `## Creep check` (result of step 5), `## Fix plan nodes` (paths), `## Nits`.
-Each `## Verified` bullet starts with its severity word (`blocker`, `major` or `nit`) as its first word, because `complete done` parses it: a bullet whose first word is `blocker` or `major` makes the run incomplete. `## Verdict` starts with `clean` or `fix`.
+Each `## Verified` bullet starts with its severity word (`blocker`, `major` or `nit`) as its first word, because `complete done` parses it: a bullet whose first word is `blocker` or `major` makes the run incomplete, and any other first word or a non-bullet line (a table row, prose) does too; write `none` as the only line when there is no entry. `## Verdict` starts with `clean` or `fix`.
 Run `"$LEDGER" "$RUN_DIR" council done verdict=<clean|fix> blockers=<verified blocker count>`.
 
 Done when `verdict.md` exists with all six sections and the ledger shows `council done`.
