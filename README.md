@@ -52,11 +52,14 @@ flowchart LR
   P --> I[implementer per plan node, isolated] --> F{fence check}
   F -- outside fence --> I
   F --> R[reviewer, other model]
-  R -- fail, max 3 kickbacks --> I
+  R -- fail, bounded by the Rounds limit --> I
   R -- pass --> M[merge to run branch]
   M -- council-level plan node --> C[council: 3 seats + chair] --> D[report]
   M -- no council-level plan node --> D
   C -- verified blockers --> I
+  D --> X{finish: required checks at the final revision}
+  X -- all gates pass --> Y[run done]
+  X -- otherwise --> Z[run incomplete, resumable]
 ```
 
 - **Plan node.** One change small enough for one agent to build and one reviewer to pass or fail from the diff.
@@ -66,6 +69,7 @@ flowchart LR
 - **Fresh agents.** A failed review sends the work to a new implementer that reads the findings, not the old conversation.
 - **Council.** For plan nodes at the `council` level, three models review the branch blind after everything has merged. The chair checks every finding against the code; one verified blocker is enough, with no voting.
 - **Isolated work.** Each implementer works on its own branch, and nothing is pushed.
+- **Done means done.** A run is done only when the gates pass: every plan node merged, every review valid, the council clean and the required checks green at the final revision. Otherwise it ends `incomplete` with the reasons in `outcome.md`, and `exitnode resume` can continue it.
 
 ## Planning and review depth
 
@@ -81,7 +85,7 @@ Routes, from lightest to heaviest:
 
 Review levels, each including the one before:
 
-- `standard`: the required checks (fence and leak checks, the acceptance commands, the brief's test command, a specialist's `## Verify`) plus one independent reviewer. This is the minimum for every plan node, so no code change merges unreviewed.
+- `standard`: the required checks (fence and leak checks, the acceptance commands, the `## Checks` commands of the brief, a specialist's `## Verify`) plus one independent reviewer. The same commands run once more at the final revision before the run can be done. This is the minimum for every plan node, so no code change merges unreviewed.
 - `specialist`: `standard` plus one more reviewer for each named focus, such as security or data loss.
 - `council`: `specialist` plus the three-seat council over the whole branch after every plan node has merged. The council runs only when some plan node is at this level; otherwise the run logs `council skipped` and finishes.
 
@@ -109,6 +113,14 @@ They are examples, not promises; your numbers depend on goal size, repo size and
 Every agent counts: scouts, planner, implementers, reviewers and the council.
 Direct routes skip the scouts, and runs with no `council`-level plan node skip the council, so both cost less.
 Measure your first run before you budget for more.
+
+Three limits bound a run, set in your policy file (see "Policy file" under "Project configuration"):
+
+- `## Rounds`: implementer rounds per plan node (default 4). A plan node that fails its last round is `blocked`, nothing of it lands, and the run ends `incomplete`.
+- `## Concurrency`: plan nodes in flight at once (default 4).
+- `## Elapsed`: minutes per session, counted from the last `run start` or `run resume` (default 240). When it runs out the run ends `incomplete`; raise it in the run's `policy.md` and resume to continue.
+
+There is no usage budget: node-loop does not cap tokens or cost, because no token or cost accounting reaches the run directory. The numbers above were measured by hand.
 
 ## What a run changes in your repo
 
@@ -216,7 +228,7 @@ Without `.node-loop/specialists/` (or with no `.md` file in it), nothing changes
 Optional.
 Commit `.node-loop/policy.md` to set the least planning and review every run in this repo gets.
 Lines before the first `## ` heading are free text.
-Only two headings exist, each optional and at most once, written exactly `## Planning` and `## Review`, with one line of value under each.
+Only five headings exist, each optional and at most once, written exactly `## Planning`, `## Review`, `## Rounds`, `## Concurrency` and `## Elapsed`, with one line of value under each.
 
 Example, `.node-loop/policy.md`:
 
@@ -230,12 +242,27 @@ investigate
 ## Review
 
 specialist
+
+## Rounds
+
+3
+
+## Concurrency
+
+2
+
+## Elapsed
+
+120
 ```
 
 - `## Planning`: `direct`, `investigate` or `plan`. A run never takes a lighter route than this.
 - `## Review`: `standard`, `specialist` or `council`. Every plan node gets at least this review level.
-- A missing file or section means the lowest value: `direct` and `standard`.
-- The run copies the file once at the start; edits during the run do not change that run.
+- `## Rounds`: a positive integer, implementer rounds per plan node. Default 4.
+- `## Concurrency`: a positive integer, plan nodes in flight at once. Default 4.
+- `## Elapsed`: a positive integer, minutes per session. Default 240.
+- A missing file or section means the lowest route and review level (`direct` and `standard`) and the default limits.
+- The run copies the file once at the start; edits to the repo's file during the run do not change that run. To raise a limit for a run that stopped on one, edit the copy in the run directory (`policy.md`) and resume.
 - Preflight checks the file only when it exists and prints `policy config invalid: <problem>` for each problem (see Troubleshooting).
 - Without the file, nothing changes.
 
@@ -283,6 +310,8 @@ Setup warns when the reviewer and implementer share a provider, or when council 
 | Run refuses: detached HEAD | `git switch <branch>` first. |
 | Forge says no free port | Ports 4747 to 4767 are all taken. Close the other forge. |
 | Forge page is empty | No run exists yet. Start one with `exitnode <goal>`. |
+| `ledger: refused: limit ...` in a run | A limit stopped a step: `limit rounds` (a plan node used its `## Rounds`), `limit concurrency`, `limit elapsed` or `limit councils` (a council runs at most twice). Raise the limit in the run's `policy.md` if you want more, then `exitnode resume`. |
+| Run ended `incomplete` | Read `outcome.md` in the run directory: it lists what was unmet (a plan node not merged, a failed review, a council `fix`, a failing required check, or `limit elapsed`), and `checks/<sha>.md` holds the output of each required command. Fix the cause, then `exitnode resume`. |
 | Forge stops | The forge runs inside omp. Closing omp stops it. |
 
 ## Reporting issues
@@ -297,7 +326,7 @@ Skills live in `skills/`, agents in `agents/`, the keyword hook, setup and forge
 
 Run the tests with `bash tests/run`, or one file with `bash tests/run tests/<name>.test.sh`.
 They need only bash and git; `omp` is replaced by a stub, so they never touch `~/.omp` or your git config.
-`tests/paths.test.sh` covers the execution paths: each route, each review level, escalation, and the council running or being skipped.
+`tests/paths.test.sh` covers the execution paths: each route, each review level, escalation, the council running or being skipped, and the limit and completion flows (failure, recovery and completion). `tests/require.test.sh`, `tests/complete.test.sh` and `tests/finish.test.sh` cover the three gate and finish scripts.
 
 ## License
 
