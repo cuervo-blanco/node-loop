@@ -339,6 +339,19 @@ test_done_plan_not_approved() {
   assert_eq "unmet: plan not approved" "$OUT" "stdout"
 }
 
+test_done_revised_needs_approval() {
+  local d
+  d=$(done_run standard)
+  put "$d" plan revised -- change request
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: plan revised but not approved again" "$OUT" "stdout"
+  put "$d" plan approved
+  run_complete done "$d"
+  assert_eq 0 "$RC" "exit after approval"
+  assert_eq "" "$OUT" "stdout after approval"
+}
+
 test_done_plan_node_not_merged() {
   local d
   d=$(done_run standard)

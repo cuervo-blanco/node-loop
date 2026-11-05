@@ -9,7 +9,7 @@
 #   flattened to one line; it fails when it has a "severity" of blocker or major, or a non-empty scope.creep or scope.shrink
 #   array; a file without a "creep" or a "shrink" array is not a reviewer verdict.
 # done: sources <run-dir>/meta.env (REPO, RUN_BRANCH, BASE_SHA) and checks, each independently so every problem is listed:
-#   1. a `plan approved` line exists;
+#   1. a `plan approved` line exists, and when a `plan revised` line exists a `plan approved` line comes after the last one;
 #   2. every nodes/*.md id and every id with a `queued` ledger line after the last `plan revised` line (all `queued` lines
 #      when there is none) has `merged` as its last event (ignoring depth and
 #      escalate); a queued id without a nodes/<id>.md is also unmet as `plan node file missing`;
@@ -155,9 +155,15 @@ check_done() {
   add() { unmet="${unmet:+$unmet$'\n'}unmet: $1"; }
 
   # 1. Plan final.
-  if ! awk '$2 == "plan" && $3 == "approved" { f = 1 } END { exit f ? 0 : 1 }' "$ledger_file"; then
-    add "plan not approved"
-  fi
+  plan_state=$(awk '
+    $2 == "plan" && $3 == "approved" { a = NR; ok = 1 }
+    $2 == "plan" && $3 == "revised" { r = NR }
+    END { if (!ok) print "none"; else if (r > a) print "revised"; else print "ok" }
+  ' "$ledger_file")
+  case "$plan_state" in
+    none) add "plan not approved" ;;
+    revised) add "plan revised but not approved again" ;;
+  esac
 
   node_ids=""
   for f in "$run_dir"/nodes/*.md; do
