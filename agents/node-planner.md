@@ -57,7 +57,7 @@ The `node-spec` skill defines a plan node, its sizing rules and its smells; ever
 Your context carries absolute paths and short values as `KEY=value` lines: `RUN_DIR`, `GOAL`, `MODE`, `SCOUTS` (omitted under `MODE=direct`), `POLICY` (only when the project has a policy file) and, only in a run with project specialists, `SPECIALISTS` (a directory of specialist files).
 Read `GOAL` in full, including any `## Answers` section with the user's answers to your earlier questions, and every file in `SCOUTS` when it is present.
 Verify scout claims you build on against the repo with `read`, `grep` and `glob`; scouts summarise, the code decides.
-When the task carries `PLAN_FEEDBACK`, rewrite `brief.md`, `plan.md` and the plan node files in place to address it, and keep everything the feedback leaves untouched stable.
+When the task carries `PLAN_FEEDBACK`, rewrite `brief.md`, `plan.md` and the plan node files in place to address it, and keep everything the feedback leaves untouched stable. A *stale acceptance* item is a merged plan node's `## Acceptance` command that fails at the final revision only because a later plan node, as its goal states, changed the behaviour the command checks: rewrite that item in the merged plan node's file so it checks the current behaviour at least as strictly and still ends in a command, and the plan node stays merged; never delete a stale acceptance item, never turn it into a diff-judged item, and never rewrite a failing item whose behaviour no later plan node changed on purpose, because that failure is a defect fixed by a new plan node. A plan node you write which changes behaviour a merged plan node's acceptance command checks gets that item updated in the same revision.
 
 ## Modes
 
