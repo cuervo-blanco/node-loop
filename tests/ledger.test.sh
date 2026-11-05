@@ -99,9 +99,9 @@ test_escalate_accepts_and_rejects() {
   "$SCRIPTS/ledger" "$d" 01-a escalate round=1 level=council -- token handling
   assert_contains "$(last_line "$d")" ' 01-a escalate round=1 level=council -- token handling'
   "$SCRIPTS/ledger" "$d" 01-a escalate round=0 level=specialist -- user asked
-  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=standard)" "standard rejected"
-  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=none)" "none rejected"
-  assert_eq 2 "$(ledger_rc "$d" 01-a escalate level=council)" "missing round"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=standard -- token handling)" "standard rejected"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=none -- token handling)" "none rejected"
+  assert_eq 2 "$(ledger_rc "$d" 01-a escalate level=council -- token handling)" "missing round"
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=council)" "escalate without text rejected"
   assert_eq 2 "$(ledger_rc "$d" 01-a escalate round=1 level=specialist -- "  ")" "escalate with whitespace-only text rejected"
 }
