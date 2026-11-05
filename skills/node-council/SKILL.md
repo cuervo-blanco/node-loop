@@ -41,13 +41,14 @@ Map the inputs before step 1:
 
 Record each transition with `"$LEDGER" "$RUN_DIR" <subject> <event> [k=v...] [-- text]`, using only the events in this file and every key each one lists.
 Exit 2 means the line is malformed or missing a key: fix it and rerun until it appends.
+Exit 1 means a gate refused the line (`ledger: refused: <reason>`, nothing appended): never retry it and never edit `ledger.md`.
 
 ## Steps
 
 ### 1. Open
 
 When `RUN_DIR/council/` already holds files from an earlier or interrupted council, move them into `council/run-<n>/` first, `<n>` the next free number.
-Run `"$LEDGER" "$RUN_DIR" council start`.
+Run `"$LEDGER" "$RUN_DIR" council start`. When it is refused (`limit councils`: two councils already ran), write `RUN_DIR/council/verdict.md` with the refusal text under `## Verdict`, run nothing else, and yield `verdict: fix` with empty `verified`, `rejected` and `fix_nodes` and `report` the path of that `verdict.md`.
 Read `skill://node-spec` and `skill://node-spec/template.md` now; step 6 writes plan nodes in that format.
 
 Done when `council/` holds no previous `seat-N.json` and the ledger shows `council start`.

@@ -107,7 +107,7 @@ Your working directory is the main checkout: run acceptance commands only inside
 
 An acceptance item you could not confirm is shrink.
 
-Also confirm the brief's test command like an acceptance item: the `## Round K` section of `REPORT` must show the command and output proving it passes; when that evidence is missing, trimmed past the result, or doubtful, re-run it in `$wt`. Missing or unconfirmed evidence is shrink; a failing run is a blocker.
+Also confirm every command of the brief's `## Checks` like an acceptance item: the `## Round K` section of `REPORT` must show each command and output proving it passes; when that evidence is missing, trimmed past the result, or doubtful, re-run it in `$wt`. Missing or unconfirmed evidence is shrink; a failing run is a blocker.
 
 ## Specialist
 
@@ -157,7 +157,7 @@ Escalation only asks for more review; it never changes `verdict`.
 ## Done when
 
 - every acceptance item is marked confirmed or listed as shrink;
-- the brief's test command is marked confirmed, listed as shrink, or reported as a blocker;
+- every command of the brief's `## Checks` is marked confirmed, listed as shrink, or reported as a blocker;
 - when `SPECIALIST` is set, every `## Verify` command is marked confirmed, listed as shrink, or reported as a blocker;
 - when `FOCUS` is set, the focus risk is judged in the `## Review` section;
 - every diff hunk is accounted for as required, creep or shrink;

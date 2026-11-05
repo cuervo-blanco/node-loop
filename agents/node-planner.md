@@ -74,7 +74,8 @@ Write these files in `RUN_DIR`:
 1. `brief.md`, at most 150 lines, the shared ground truth every later agent reads:
    - conventions a newcomer would get wrong (naming, error handling, test layout, import style);
    - exact build, test, lint and typecheck commands, each confirmed against `package.json` scripts, Makefiles or CI config, with the cheap ones run once;
-   - an architecture map: the directories and modules this goal touches and how they connect.
+   - an architecture map: the directories and modules this goal touches and how they connect;
+   - a `## Checks` section of `- ` items, each one backticked repo-relative command that must pass on the final revision of the run branch (at least the test command); `scripts/finish` runs each at the end and the run cannot complete while one fails.
 2. `nodes/NN-slug.md`, one per plan node, exact headings from `node-spec`.
    Every acceptance item ends in a command that proves it.
 3. `plan.md`: the goal restated in your own words, the route (`MODE`), a table of plan nodes (id, one-line goal, deps, wave, review level), the waves, and the risks with how the plan contains each; under `MODE=investigate` also `## Findings`.
@@ -134,7 +135,8 @@ The plan covers the goal and only the goal.
 - every plan node passes the `node-spec` sizing rules and smell list;
 - fences within each wave are disjoint;
 - every acceptance command, brief command and path is repo-relative, with no absolute path and no `cd`;
-- `brief.md` is at most 150 lines and every command in it is confirmed.
+- `brief.md` is at most 150 lines and every command in it is confirmed;
+- `brief.md` has a `## Checks` section of `- ` items, each one backticked repo-relative command, including at least the test command.
 - with `SPECIALISTS`: `brief.md`'s architecture map carries every specialist's responsibilities, docs and Verify commands;
 - with `SPECIALISTS`: every plan node ends with `## Specialist` naming one specialist whose `## Owns` covers every fence entry, or `none`;
 - without `SPECIALISTS`: no plan node file has a `## Specialist` section;
