@@ -29,7 +29,7 @@ Agents from the previous session are gone; every re-dispatch is a fresh agent wh
 | Subject | Last event | Next action |
 |---|---|---|
 | run | `incomplete reason=elapsed` | replay the subjects below as usual; the elapsed clock restarted at `run resume` |
-| run | `incomplete reason=requirements` | read `outcome.md` for the unmet items, replay the subjects below, and run `SKILL.md` step 11 again (`scripts/finish "$RUN"`) once the unmet items are addressed |
+| run | `incomplete reason=requirements` | read `outcome.md` for the unmet items and replay the subjects below. Once everything queued has landed, run `SKILL.md` step 11 again (`scripts/finish "$RUN"`). The unmet items are fixed through a change-request path, never a commit made by hand on `RUN_BRANCH` (`complete done` refuses such a commit for good): log `plan revised`, dispatch a fresh planner with `PLAN_FEEDBACK` set to the unmet lines of `outcome.md` (`SKILL.md` step 4), land the new plan nodes, then steps 10 and 11 |
 | plan | none | step 3: pick the route, `policy plan`, log `plan route` |
 | plan | `route` | `scout` has no line: for `mode=direct`, step 4 from the dispatch with no `SCOUTS`; otherwise step 3, keeping existing `scout/*.md` files and dispatching only the missing areas. A later `route` line (planner escalated) restarts scouts for the new mode |
 | scout | `start` | `SKILL.md` step 3; keep existing `scout/*.md` files and dispatch only the missing areas |
@@ -52,7 +52,7 @@ Agents from the previous session are gone; every re-dispatch is a fresh agent wh
 
 When meta.env sets `SPECIALISTS`, every re-dispatch of an implementer or reviewer reroutes the plan node with `scripts/specialists route "$RUN" <id>` and passes `SPECIALIST` (and the implementer's per-item `model`) exactly as steps 5 and 6 do; a chair re-dispatch passes `SPECIALISTS`, and `POLICY` when meta.env sets it.
 A run whose meta.env has no `SPECIALISTS` resumes unchanged; a run without a `POLICY` key reads `$RUN/policy.md` when that file exists, else uses the lowest floors and default limits, as the scripts do.
-When a ledger refusal `round order:` follows a replayed `implement` or `pass` (the ledger line you derived disagrees with the plan node's ledger lines), re-read the ledger: the reason names the round the gate expects. If a failed review has no `fail round=<R>` line, log that `fail` first (the gate then expects round R+1 for `implement`); otherwise log the round the reason names. Never edit `ledger.md`.
+When a ledger refusal `round order:` follows a replayed `implement` or `pass` (the ledger line you derived disagrees with the plan node's ledger lines), re-read the ledger: the reason names the round the gate expects. After a `review` line the gate expects round R+1 for `implement`, with no `fail` line needed first; otherwise log the round the reason names. Never edit `ledger.md`.
 
 Done when every subject has its next action written down.
 

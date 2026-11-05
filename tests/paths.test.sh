@@ -411,4 +411,38 @@ test_concurrency_limit_queues_dispatch() {
   assert_contains "$(cat "$run/ledger.md")" " 02-second implement round=1 agent=impl-b"
 }
 
+test_requirements_incomplete_then_fix_plan_node_completes() {
+  local run ledger_file
+  run=$(start_run)
+  ledger_file="$run/ledger.md"
+  printf '# Brief\n\n## Checks\n\n- `test -f fixed.txt`\n' >"$run/brief.md"
+  plain_node "$run" 01-thing standard
+  route_and_queue "$run" 01-thing
+  success_chain "$run" 01-thing impl-a
+  finish_chain "$run"
+  assert_eq 1 "$RC" "first finish exit"
+  assert_contains "$OUT" "OUTCOME=incomplete"
+  case "$(last_line "$ledger_file")" in
+    *" run incomplete reason=requirements "*) ;;
+    *) fail "last ledger line is not run incomplete reason=requirements: $(last_line "$ledger_file")" ;;
+  esac
+  # Recovery goes through a plan revision and a fix plan node, never a commit made by hand on RUN_BRANCH.
+  "$SCRIPTS/ledger" "$run" run resume
+  "$SCRIPTS/ledger" "$run" plan revised -- add the missing fixed.txt
+  plain_node "$run" 02-fix standard
+  "$SCRIPTS/ledger" "$run" plan done nodes=1 waves=1
+  "$SCRIPTS/ledger" "$run" plan approved
+  "$SCRIPTS/ledger" "$run" 02-fix queued wave=1 deps=none
+  "$SCRIPTS/ledger" "$run" 02-fix depth level=standard min=standard reviewers=1
+  # The agent name is the file the task commit writes: fixed.txt.
+  success_chain "$run" 02-fix fixed
+  finish_chain "$run"
+  assert_eq 0 "$RC" "second finish exit"
+  assert_contains "$OUT" "OUTCOME=done"
+  case "$(last_line "$ledger_file")" in
+    *" run done") ;;
+    *) fail "last ledger line is not run done: $(last_line "$ledger_file")" ;;
+  esac
+}
+
 run_tests

@@ -184,8 +184,9 @@ The `## Councils` limit (default 2) caps the `council done` lines per run (`limi
 
 Gates, by ledger event:
 
-- `<id> implement round=K`: `limit rounds` when K > Rounds; `round order` when K is not the expected round (the current round R when the last event is `implement` or `review`, a re-dispatch; otherwise R + 1); `limit concurrency`; `limit elapsed`.
+- `<id> implement round=K`: `limit rounds` when K > Rounds; `round order` when K is not the expected round (the current round R only when the plan node's last event is `implement`, a re-dispatch; otherwise R + 1, so an `implement` after a `review` is round R + 1 whether or not a `fail` line was logged); `limit concurrency`; `limit elapsed`.
 - `<id> review`, `scout start`, `plan start`: `limit elapsed`.
+- `run start`: `run already started` when the ledger already holds a `run start` line (only `run-init` writes it, once).
 - `council start`: `limit councils` when `## Councils` (default 2) `council done` lines exist; `limit elapsed`.
 - `<id> pass round=K`: `round order` when K is not the plan node's current round; `unmet:` reasons from `complete pass <run-dir> <id> K` (every verdict file of the round exists and recomputes to pass).
 - `run done`: `unmet:` reasons from `complete done <run-dir>`.
@@ -193,7 +194,7 @@ Gates, by ledger event:
 
 An elapsed refusal ends the session: the orchestrator logs `run incomplete reason=elapsed`; a human may raise `## Elapsed` in `<run-dir>/policy.md` and resume. The session clock starts at the last `run start`, or at the last `run resume` that directly follows a `run incomplete` (among `run` lines); a `run resume` at any other time keeps the running session's clock.
 
-Round order refusals: `round order: implement round=<K> is not the next round <N>` and `round order: pass round=<K> is not the current round <R>`. The orchestrator re-reads the plan node's last `implement`, `review` and `fail` lines. A failed review with no logged `fail round=<R>` line needs that `fail` first (the next `implement` is then round R+1, so repeated failures count against `## Rounds`); otherwise it continues with the round the reason names. It never edits the ledger to get past a refusal.
+Round order refusals: `round order: implement round=<K> is not the next round <N>` and `round order: pass round=<K> is not the current round <R>`. The orchestrator re-reads the plan node's last `implement`, `review` and `fail` lines and continues with the round the reason names (after a `review` line the next `implement` is round R+1, so repeated failures count against `## Rounds`; no `fail` line is needed first). It never edits the ledger to get past a refusal.
 
 The ledger serialises gate plus append under the lock directory `<run-dir>/.ledger.lock`, so two concurrent writers cannot both pass a gate against the same state; `ledger` exits 2 when the lock is not taken within its bounded wait (about 30 seconds), and a lock left by a killed process is never broken automatically: the run stops for a human.
 
@@ -202,15 +203,15 @@ The ledger serialises gate plus append under the lock directory `<run-dir>/.ledg
 `run done` is accepted only when `complete done` finds all of these met (each unmet one is listed as `unmet: <reason>`):
 
 1. A `plan approved` line exists.
-2. Every plan node file's last event (ignoring `depth` and `escalate`) is `merged`, and every id with a `queued` ledger line is a required plan node even when its file is missing.
+2. Every plan node file's last event (ignoring `depth` and `escalate`) is `merged`, and every id with a `queued` ledger line after the last `plan revised` line (all `queued` lines when there is none) is a required plan node even when its file is missing.
 3. Every commit of `BASE_SHA..RUN_BRANCH` has a subject `<id>: ...` of a known plan node, and each id has as many such commits as `merged` lines.
 4. Each landing commit has the same stable patch-id (`git patch-id --verbatim`) as the range its round's review package names, and the last landing of each id recomputes to a passing verdict.
-5. The council decision follows the last `merged` line: `policy council` says `run` needs a `council done` line with `verdict=clean blockers=0` and a `council/verdict.md` whose `## Verdict` first line starts `clean` and with no `## Verified` bullet whose first word is `blocker` or `major` (`complete done` recomputes this from the file; the ledger keys alone are not enough), `skip` needs `council skipped`; `council done verdict=fix` is unmet either way.
-6. `checks/<RUN_BRANCH HEAD sha>.md` exists (written by `finish`) and records `exit 0` for every required command, collected by the shared helper `scripts/checks.sh` (sourced by `finish` and `complete`); the last `run checks` line follows the last `merged` line, its sha is the `RUN_BRANCH` HEAD and `failed` is 0. `finish` runs each required command in a throwaway clone and counts one that modifies tracked files, or moves HEAD, as failed.
+5. The council decision follows the last `merged` line: `policy council` says `run` needs a `council done` line with `verdict=clean blockers=0` and a `council/verdict.md` whose `## Verdict` first line starts `clean` and with no `## Verified` bullet whose first word is `blocker` or `major` (`complete done` recomputes this from the file; the ledger keys alone are not enough), `skip` needs `council skipped`; the last `council done` line after the last `merged` line stays unmet when it is `verdict=fix`, even when a `council skipped` line follows it.
+6. `checks/<RUN_BRANCH HEAD sha>.md` exists (written by `finish`) and records `exit 0` for every required command, collected by the shared helper `scripts/checks.sh` (sourced by `finish` and `complete`); the last `run checks` line follows the last `merged` line, its sha is the `RUN_BRANCH` HEAD and `failed` is 0. A brief `## Checks` item or a specialist `## Verify` item is a command when it is wholly one backticked span, else through the separator rule; a plan node `## Acceptance` item yields a command only through the text between its last ` - ` + backtick separator and its final backtick (it must end in a backtick), so an Acceptance item that is wholly one backticked span has no command and is judged from the diff; an item without a command is not run. `finish` runs each required command in a fresh clone of the final revision holding only tracked files, so a command that needs setup includes it, and counts one that modifies tracked files, or moves HEAD, as failed.
 
 ### Finish
 
-`finish <run-dir>` runs the required commands (brief `## Checks`, every plan node `## Acceptance` command, each routed specialist's `## Verify`) in a throwaway clone at the `RUN_BRANCH` HEAD, writes `checks/<sha>.md`, logs `run checks sha=<sha> failed=<n>`, then logs `run done` when `complete done` finds nothing unmet, else `run incomplete reason=requirements`. It writes `outcome.md` and prints `OUTCOME=done|incomplete`. An incomplete run can be resumed: fix what the outcome lists, `run resume`, then `finish` again.
+`finish <run-dir>` runs the required commands (brief `## Checks`, every plan node `## Acceptance` command, each routed specialist's `## Verify`) in a throwaway clone at the `RUN_BRANCH` HEAD, writes `checks/<sha>.md`, logs `run checks sha=<sha> failed=<n>`, then logs `run done` when `complete done` finds nothing unmet, else `run incomplete reason=requirements`. It writes `outcome.md` and prints `OUTCOME=done|incomplete`. An incomplete run is recovered through a plan revision, never by a commit made by hand on `RUN_BRANCH` (check 3 refuses a commit that is not a plan node landing, for good): `run resume`, `plan revised`, a fresh planner with `PLAN_FEEDBACK` set to the unmet lines of `outcome.md`, the new plan nodes queued and landed, the council decision and `finish` again.
 
 ### Usage budgets
 
