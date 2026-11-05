@@ -168,4 +168,53 @@ test_ungated_events_still_append() {
   assert_eq 3 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "three lines"
 }
 
+test_parallel_implement_respects_concurrency() {
+  local d n pids="" p ok=0 refused=0 rc
+  d=$(new_run)
+  printf '## Concurrency\n\n1\n' >"$d/policy.md"
+  printf 'POLICY=%s\n' "$d/policy.md" >"$d/meta.env"
+  for n in 1 2 3 4 5 6 7 8 9; do
+    "$SCRIPTS/ledger" "$d" "0$n-n" implement round=1 agent=x >/dev/null 2>&1 &
+    pids="$pids $!"
+  done
+  for p in $pids; do
+    rc=0
+    wait "$p" || rc=$?
+    case "$rc" in
+      0) ok=$((ok + 1)) ;;
+      1) refused=$((refused + 1)) ;;
+    esac
+  done
+  assert_eq 1 "$ok" "calls that appended"
+  assert_eq 8 "$refused" "calls refused with exit 1"
+  assert_eq 1 "$(grep -c ' implement ' "$d/ledger.md" || true)" "implement lines"
+  [ ! -e "$d/.ledger.lock" ] || fail "lock left behind"
+}
+
+test_lock_released_on_refusal_and_usage_error() {
+  local d
+  d=$(new_run)
+  assert_eq 1 "$(ledger_rc "$d" 01-a implement round=5 agent=x)" "refused"
+  [ ! -e "$d/.ledger.lock" ] || fail "lock left after refusal"
+  assert_eq 2 "$(ledger_rc "$d" 01-a implement round=x agent=x)" "usage error"
+  [ ! -e "$d/.ledger.lock" ] || fail "lock left after usage error"
+  assert_eq 0 "$(ledger_rc "$d" 01-a implement round=1 agent=x)" "append"
+  [ ! -e "$d/.ledger.lock" ] || fail "lock left after append"
+}
+
+test_lock_timeout_keeps_existing_lock() {
+  local d err rc=0 start elapsed
+  d=$(new_run)
+  mkdir "$d/.ledger.lock"
+  start=$(date +%s)
+  err=$("$SCRIPTS/ledger" "$d" 01-a implement round=1 agent=x 2>&1 >/dev/null) || rc=$?
+  elapsed=$(($(date +%s) - start))
+  assert_eq 2 "$rc" "exit when lock is held"
+  assert_contains "$err" "$d/.ledger.lock"
+  [ "$elapsed" -ge 25 ] || fail "gave up after only ${elapsed}s"
+  [ "$elapsed" -le 60 ] || fail "waited ${elapsed}s, not bounded"
+  [ -d "$d/.ledger.lock" ] || fail "pre-existing lock was removed"
+  [ ! -s "$d/ledger.md" ] || fail "line appended without the lock"
+}
+
 run_tests

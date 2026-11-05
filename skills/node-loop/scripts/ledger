@@ -6,9 +6,9 @@
 # Grammar (subjects, events, keys) lives in docs/CONTRACT.md "Ledger grammar".
 # Every key listed for an event is required, so the forge view can rely on it.
 # Free text is display-only, except that a plan node `escalate` requires non-blank text (its focus); newlines in it are flattened so one event stays one line.
-# The line is written with a single printf >> so concurrent writers do not interleave.
+# The gate and the append run under an exclusive lock directory (see below), so concurrent writers neither interleave nor race the gate.
 # Exit 1 when scripts/require refuses the event (a limit; one `ledger: refused: <reason>` line per reason on stderr, nothing appended).
-# Exit 2 with a usage message on any invalid input, or when require fails on its input (its stderr is passed through).
+# Exit 2 with a usage message on any invalid input, when the lock is not taken within 30 seconds, or when require fails on its input (its stderr is passed through).
 set -euo pipefail
 
 usage() {
@@ -173,6 +173,20 @@ text=$(printf '%s' "$text" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 if [ "$kind:$event" = "node:escalate" ] && [ -z "$text" ]; then
   usage "escalate requires a focus: -- <text>"
 fi
+
+# Lock: the gate decision and the append are one atomic step under <run-dir>/.ledger.lock (mkdir is atomic; macOS has no flock).
+# Retry every 0.1 s for about 30 s, then exit 2. The lock is removed on every exit path; a lock left by a killed process is never broken.
+lock="$run_dir/.ledger.lock"
+tries=0
+until mkdir "$lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 300 ]; then
+    printf 'ledger: could not take lock %s within 30 seconds\n' "$lock" >&2
+    exit 2
+  fi
+  sleep 0.1
+done
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 
 # Gate: scripts/require may refuse the validated event; nothing is appended then.
 # Pairs hold no whitespace, so the unquoted expansion splits exactly into k=v words; globbing is off for it.
