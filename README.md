@@ -91,7 +91,7 @@ Escalation only raises depth, never lowers it:
 
 - A `direct` planner that finds an open question moves the run to `investigate`.
 - A reviewer that sees a risk outside its brief can ask for a `specialist` focus review or for the `council`; the focus is reviewed in the same round.
-- You can escalate by interrupting and naming the plan nodes.
+- You can escalate by interrupting and naming the plan nodes. The new focus is reviewed wherever the plan node stands; for a plan node already merged, a reviewer checks its landed commit on the run branch before the run finishes, and a failing review sends it back for rework.
 
 Decisions are recorded, not silent: `ledger.md` holds a `plan route` line, a `depth` line per plan node, every `escalate` line and `council skipped` or the council's result; the final report repeats them under `## Decisions`.
 
