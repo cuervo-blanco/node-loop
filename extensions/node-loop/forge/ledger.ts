@@ -6,7 +6,8 @@
  * so a half-written last line or a hand edit never breaks the view.
  *
  * Status vocabularies the contract leaves open are fixed here:
- * - run.status: none (no events) | running | done | blocked
+ * - run.status: none (no events) | running | done | incomplete (`run incomplete`; `run resume` returns to running;
+ *   `run checks` is accepted and only updates updatedAt)
  * - plan.status: pending | scouting | scouted | drafting | drafted | revised | approved.
  *   Scout events fold into plan.status because State carries no scout field; the page draws
  *   the scout channel from it.
@@ -18,9 +19,9 @@
  *   Plan node events `depth` and `escalate` are accepted and change neither status nor round.
  */
 
-export type RunStatus = "none" | "running" | "done" | "blocked";
+export type RunStatus = "none" | "running" | "done" | "incomplete";
 export type PlanStatus = "pending" | "scouting" | "scouted" | "drafting" | "drafted" | "revised" | "approved";
-export type NodeStatus = "queued" | "pouring" | "review" | "kickback" | "passed" | "merged" | "ruled" | "blocked";
+export type NodeStatus = "queued" | "pouring" | "review" | "kickback" | "passed" | "merged" | "blocked";
 export type CouncilStatus = "pending" | "running" | "verify" | "clean" | "fix" | "skipped";
 export type PlanRoute = "direct" | "investigate" | "plan";
 export type SeatStatus = "pending" | "running" | "done";
@@ -75,7 +76,6 @@ const NODE_EVENTS: Record<string, true> = {
   fail: true,
   pass: true,
   merged: true,
-  ruled: true,
   blocked: true,
   depth: true,
   escalate: true,
@@ -163,8 +163,9 @@ function applyEvent(
       // `run start` free text carries the goal; goal.md wins when the caller supplied it.
       if (ev.text) setGoal(ev.text);
     } else if (event === "done") state.run.status = "done";
-    else if (event === "blocked") state.run.status = "blocked";
-    else return false;
+    else if (event === "incomplete") state.run.status = "incomplete";
+    else if (event === "resume") state.run.status = "running";
+    else if (event !== "checks") return false;
     return true;
   }
 
@@ -247,10 +248,6 @@ function applyEvent(
       break;
     case "merged":
       node.status = "merged";
-      break;
-    case "ruled":
-      node.status = "ruled";
-      node.round = round;
       break;
     case "blocked":
       node.status = "blocked";

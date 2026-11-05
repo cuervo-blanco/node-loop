@@ -31,7 +31,7 @@
   header .goal { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #f2f2f2; }
   .st-running { color: #ff9a3c; }
   .st-done { color: #9a9a9a; }
-  .st-blocked { color: #ff3b2a; }
+  .st-incomplete { color: #ff3b2a; }
   #conn { color: var(--dim); }
   #conn::before {
     content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px;
@@ -103,7 +103,7 @@ const CRUCIBLE_GAP = 100;
 
 const SUB_COLOR = {
   queued: "#4f4f4f", pouring: "#ff9a3c", review: "#fff1d6", kickback: "#ff3b2a",
-  passed: "#8a8a8a", merged: "#8a8a8a", ruled: AMBER, blocked: "#ff3b2a",
+  passed: "#8a8a8a", merged: "#8a8a8a", blocked: "#ff3b2a",
 };
 
 let state = null;
@@ -263,7 +263,7 @@ function build(s) {
 
   const fromNode = (id) => (st) => {
     const n = st.nodes.find((m) => m.id === id);
-    return !!n && (n.status === "merged" || n.status === "ruled");
+    return !!n && n.status === "merged";
   };
   const fromPlan = (st) => st.plan.status === "approved";
   const depended = new Set();
@@ -413,8 +413,8 @@ function applyState(s) {
   }
 
   setStatus(ship, s.run.status, 0);
-  ship.label.textContent = s.run.status === "done" ? "shipped" : s.run.status === "blocked" ? "blocked" : "waiting";
-  ship.label.setAttribute("fill", s.run.status === "done" ? "#a8a8a8" : s.run.status === "blocked" ? "#ff3b2a" : SUB_COLOR.queued);
+  ship.label.textContent = s.run.status === "done" ? "shipped" : s.run.status === "incomplete" ? "incomplete" : "waiting";
+  ship.label.setAttribute("fill", s.run.status === "done" ? "#a8a8a8" : s.run.status === "incomplete" ? "#ff3b2a" : SUB_COLOR.queued);
 }
 
 // Targets for a channel or link: fill fraction, heat, glow mode and overlays.
@@ -430,7 +430,6 @@ function targets(p, now) {
     case "review": return { f: 1, heat: 1, glow: "white" };
     case "kickback": return { f: 0, heat: 1, glow: "red", recede: true };
     case "passed": case "merged": case "filled": return { f: 1, heat: 0 };
-    case "ruled": return { f: 1, heat: 0, ruled: true };
     // Blocked metal freezes where it stands, at least visibly inside the channel.
     case "blocked": return { f: Math.max(m.f, 0.12), heat: 0, cap: true };
     default: return { f: 0, heat: 1 };
@@ -449,11 +448,11 @@ function frameChannel(p, tg, dt, s, snap) {
   const visible = m.f * p.len > 1.5;
   for (const el of [p.metal, p.core, p.flow]) el.setAttribute("x2", fx);
   p.metal.setAttribute("opacity", visible ? 1 : 0);
-  p.metal.setAttribute("stroke", tg.ruled ? AMBER : mix(GREY, ORANGE, m.heat));
-  p.metal.setAttribute("stroke-dasharray", tg.ruled ? "7 6" : "none");
-  p.metal.setAttribute("stroke-linecap", tg.ruled ? "butt" : "round");
+  p.metal.setAttribute("stroke", mix(GREY, ORANGE, m.heat));
+  p.metal.setAttribute("stroke-dasharray", "none");
+  p.metal.setAttribute("stroke-linecap", "round");
   p.core.setAttribute("stroke", mix(GREY, YELLOW, m.heat));
-  p.core.setAttribute("opacity", visible && !tg.ruled ? 0.95 * m.heat : 0);
+  p.core.setAttribute("opacity", visible ? 0.95 * m.heat : 0);
   if (!reduce) m.dash -= dt * 40;
   p.flow.setAttribute("stroke-dashoffset", m.dash);
   p.flow.setAttribute("opacity", tg.flow && !reduce && visible ? 0.75 : 0);
@@ -537,8 +536,8 @@ function frameShip(dt) {
   m.fresh = false;
   m.heat = heatStep(m.heat, 0, dt);
   ship.body.setAttribute("fill", done ? mix([120, 120, 120], ORANGE, m.heat) : "#0b0b0b");
-  ship.body.setAttribute("stroke", m.status === "blocked" ? RED : done ? mix([150, 150, 150], YELLOW, m.heat) : "#3a3a3a");
-  ship.cap.setAttribute("opacity", m.status === "blocked" ? 1 : 0);
+  ship.body.setAttribute("stroke", m.status === "incomplete" ? RED : done ? mix([150, 150, 150], YELLOW, m.heat) : "#3a3a3a");
+  ship.cap.setAttribute("opacity", m.status === "incomplete" ? 1 : 0);
 }
 
 function elapsedText() {
@@ -546,7 +545,7 @@ function elapsedText() {
   if (!match) return "-";
   // run-id carries the start minute in UTC, matching ledger timestamps.
   const start = Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5]);
-  const finished = state.run.status === "done" || state.run.status === "blocked";
+  const finished = state.run.status === "done" || state.run.status === "incomplete";
   const end = finished && state.updatedAt ? Date.parse(state.updatedAt) : Date.now();
   const total = Math.max(0, Math.floor((end - start) / 1000));
   const h = Math.floor(total / 3600), mm = Math.floor(total / 60) % 60, ss = total % 60;
