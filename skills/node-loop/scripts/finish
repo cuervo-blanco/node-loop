@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# finish: the one way a run ends after its plan nodes. Runs every required check at the final RUN_BRANCH revision
-# in a throwaway worktree and records a `done` or `incomplete` outcome.
+# finish: the one way a run ends after its plan nodes. Runs every required check at the final RUN_BRANCH revision,
+# each in its own fresh clone, and records a `done` or `incomplete` outcome.
 #
 # Usage: finish <run-dir>
-# Sources <run-dir>/meta.env (REPO, RUN_BRANCH). Required commands, each the last backticked span of a `- ` item
-# (read with sections.sh `items`), in this order, a duplicate running once:
-#   1. <run-dir>/brief.md `## Checks` (no command there is an input error);
-#   2. every <run-dir>/nodes/<id>.md `## Acceptance` item (items without a backticked span are skipped);
-#   3. for each plan node where `specialists route` prints SPECIALIST=<file>, that file's `## Verify` items.
-# Each command runs with `bash -c`, stdin from /dev/null, in a detached worktree of RUN_BRANCH HEAD under a mktemp
-# directory, never in REPO; the worktree is removed (and pruned) on every exit path.
+# Sources <run-dir>/meta.env (REPO, RUN_BRANCH). Required commands are collected by checks.sh `collect_checks`
+# (brief `## Checks`, every plan node `## Acceptance`, each routed specialist `## Verify`; no brief command is an
+# input error). Each command runs with `bash -c`, stdin from /dev/null, in a throwaway clone of REPO made with
+# `git clone --no-local --no-checkout` and checked out detached at the RUN_BRANCH HEAD sha, in a fresh mktemp
+# directory of its own, never in REPO; the clone has no origin and is deleted right after the command. Nothing is
+# restored in place: each command starts on a fresh clone holding exactly the recorded tracked content, and nothing a
+# command does through its clone reaches REPO's refs, config or objects. Modification detection is best effort; a
+# process a command leaves running in the background is not contained.
+# A command that leaves tracked files modified or HEAD moved (compared in a scratch git dir, see `inspect`)
+# counts as failed
+# (`unmet: check modified tracked files: <command> (<source>)`, logged with a non-zero `exit` line).
 # Writes <run-dir>/checks/<sha>.md (per command: source, `$ <command>`, `exit <rc>`, last 40 output lines), logs
 # `run checks sha=<sha> failed=<n>`, then `run done` when `complete done` finds nothing unmet and the ledger accepts it,
 # else `run incomplete reason=requirements -- <first reason>`. Writes <run-dir>/outcome.md: line 1 `done` or
@@ -23,6 +27,8 @@ SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 NODE_RE='^[0-9]{2}-[a-z0-9-]+$'
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/sections.sh"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/checks.sh"
 
 usage() {
   printf 'finish: %s\n' "$1" >&2
@@ -41,94 +47,61 @@ REPO="" RUN_BRANCH=""
 [ -n "$RUN_BRANCH" ] || usage "meta.env has no RUN_BRANCH"
 [ -f "$run_dir/brief.md" ] || usage "missing $run_dir/brief.md"
 
-# last_span: read items on stdin, print the last backticked span of each (trimmed, non-empty), skipping items without one.
-last_span() {
-  awk '
-    {
-      n = split($0, a, "`")
-      cmd = ""
-      for (i = 2; i < n; i += 2) cmd = a[i]
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
-      if (cmd != "") print cmd
-    }
-  '
-}
-
-CMDS=()
-SRCS=()
-NCMDS=0
-# add_commands <source> <file> <heading>: append the commands of a section, skipping one already collected.
-add_commands() {
-  local src=$1 cmd i dup
-  while IFS= read -r cmd; do
-    [ -n "$cmd" ] || continue
-    dup=0
-    i=0
-    while [ "$i" -lt "$NCMDS" ]; do
-      if [ "${CMDS[$i]}" = "$cmd" ]; then
-        dup=1
-        break
-      fi
-      i=$((i + 1))
-    done
-    [ "$dup" -eq 0 ] || continue
-    CMDS[$NCMDS]=$cmd
-    SRCS[$NCMDS]=$src
-    NCMDS=$((NCMDS + 1))
-  done <<EOF
-$(items "$2" "$3" | last_span)
-EOF
-}
-
-add_commands brief "$run_dir/brief.md" Checks
-[ "$NCMDS" -gt 0 ] || {
-  printf 'finish: brief.md has no command under ## Checks\n' >&2
+rc=0
+collect_checks "$run_dir" "$SCRIPT_DIR" || rc=$?
+if [ "$rc" -eq 3 ]; then
+  printf 'finish: %s\n' "$CHECKS_ERR" >&2
   exit 2
-}
-
-node_ids=""
-for f in "$run_dir"/nodes/*.md; do
-  [ -e "$f" ] || continue
-  id=$(basename "$f" .md)
-  [[ "$id" =~ $NODE_RE ]] || continue
-  node_ids="${node_ids:+$node_ids$'\n'}$id"
-done
-while IFS= read -r id; do
-  [ -n "$id" ] || continue
-  add_commands "$id acceptance" "$run_dir/nodes/$id.md" Acceptance
-done <<EOF
-$node_ids
-EOF
-while IFS= read -r id; do
-  [ -n "$id" ] || continue
-  rc=0
-  route=$("$SCRIPT_DIR/specialists" route "$run_dir" "$id") || rc=$?
-  [ "$rc" -eq 0 ] || exit 2
-  spec=$(printf '%s\n' "$route" | sed -n 's/^SPECIALIST=//p' | sed -n '1p')
-  [ -n "$spec" ] || continue
-  add_commands "$id verify" "$spec" Verify
-done <<EOF
-$node_ids
-EOF
+elif [ "$rc" -ne 0 ]; then
+  exit 2
+fi
 
 sha=$(git -C "$REPO" rev-parse "$RUN_BRANCH^{commit}") || {
   printf 'finish: git rev-parse %s failed in %s\n' "$RUN_BRANCH" "$REPO" >&2
   exit 2
 }
 
-work=$(mktemp -d)
-cleanup() {
-  git -C "$REPO" worktree unlock "$work/tree" >/dev/null 2>&1 || true
-  git -C "$REPO" worktree remove --force --force "$work/tree" >/dev/null 2>&1 || true
-  git -C "$REPO" worktree prune >/dev/null 2>&1 || true
-  rm -rf "$work"
+# rmtree <dir>: delete a directory a check may have made unwritable; a failure to delete never aborts finish.
+rmtree() {
+  chmod -R u+rwx "$1" >/dev/null 2>&1 || true
+  rm -rf "$1" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
+work=$(mktemp -d)
+trap 'rmtree "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-git -C "$REPO" worktree add --detach -q "$work/tree" "$sha" >/dev/null 2>&1 || {
-  printf 'finish: git worktree add failed for %s in %s\n' "$sha" "$REPO" >&2
+
+repo_objects=$(cd "$REPO" && cd "$(git rev-parse --git-path objects)" && pwd) || {
+  printf 'finish: cannot locate the object store of %s\n' "$REPO" >&2
   exit 2
+}
+
+# inspect <clone> <scratch>: print what makes the clone's work tree differ from the recorded revision (nothing when it
+# is identical). Nothing inside the clone is trusted or written: its .git is only read for HEAD, and the comparison
+# runs in a fresh scratch git dir (no hooks, no repo config, no attributes, no replace refs) that borrows REPO's
+# objects and gets an index built from the recorded tree, so every tracked file is compared by content. Only the
+# user's own git config applies, as it did when the clone was checked out.
+inspect() {
+  local clone=$1 scratch=$2 head=""
+  if [ ! -d "$clone" ] || [ -L "$clone" ]; then
+    printf 'the check clone is no longer a directory\n'
+    return 0
+  fi
+  read -r head <"$clone/.git/HEAD" 2>/dev/null || true
+  if [ "$head" != "$sha" ]; then
+    printf 'HEAD is not the recorded revision %s\n' "$sha"
+    return 0
+  fi
+  local out
+  out=$(git init -q --template= "$scratch" >/dev/null 2>&1 &&
+    printf '%s\n' "$repo_objects" >"$scratch/.git/objects/info/alternates" &&
+    env GIT_DIR="$scratch/.git" GIT_WORK_TREE="$clone" GIT_NO_REPLACE_OBJECTS=1 GIT_OPTIONAL_LOCKS=0 \
+      bash -c '
+        git update-ref HEAD "$1" || exit 3
+        git read-tree "$1" || exit 3
+        git status --porcelain --untracked-files=no --ignore-submodules=none || exit 3
+      ' _ "$sha" 2>/dev/null) || out="git could not inspect the check clone"
+  printf '%s' "$out"
 }
 
 mkdir -p "$run_dir/checks"
@@ -140,14 +113,40 @@ i=0
 while [ "$i" -lt "$NCMDS" ]; do
   cmd=${CMDS[$i]}
   src=${SRCS[$i]}
+  # Every command starts on its own fresh clone of the recorded revision, in a mktemp directory of its own: what a
+  # command does to tracked files, HEAD, refs or config through its clone does not reach REPO or the next command's
+  # clone. The clone's origin and reflog are removed so it keeps no path back to REPO. Background processes a command
+  # leaves running are out of scope.
+  cdir=$(mktemp -d "$work/c.XXXXXX")
+  clone="$cdir/clone"
+  { git clone --quiet --no-local --no-checkout -o origin "$REPO" "$clone" &&
+    git -C "$clone" checkout --quiet --detach "$sha" &&
+    git -C "$clone" remote remove origin &&
+    rm -rf "$clone/.git/logs"; } >/dev/null 2>&1 || {
+    rmtree "$cdir"
+    printf 'finish: git clone of %s at %s failed\n' "$REPO" "$sha" >&2
+    exit 2
+  }
   rc=0
-  out=$(cd "$work/tree" && bash -c "$cmd" </dev/null 2>&1) || rc=$?
+  out=$(cd "$clone" && env -u OLDPWD bash -c "$cmd" </dev/null 2>&1) || rc=$?
+  scratch=$(mktemp -d)
+  dirty=$(inspect "$clone" "$scratch")
+  rmtree "$scratch"
+  rmtree "$cdir"
+  if [ -n "$dirty" ]; then
+    [ "$rc" -ne 0 ] || rc=1
+    out="$out"$'\n'"check modified tracked files:"$'\n'"$dirty"
+  fi
   {
-    printf '\n## %s\n\n$ %s\nexit %s\n\n```\n' "$src" "$cmd" "$rc"
-    printf '%s\n' "$out" | tail -n 40
-    printf '```\n'
+    printf '\n## %s\n\n$ %s\nexit %s\n\n' "$src" "$cmd" "$rc"
+    # Output is indented so no output line can look like a `$ <command>` or `exit` entry at column 0.
+    # LC_ALL=C keeps bytes that are not valid in the user's locale from aborting the filter.
+    printf '%s\n' "$out" | tail -n 40 | LC_ALL=C awk '{ print "    " $0 }'
   } >>"$log"
-  if [ "$rc" -ne 0 ]; then
+  if [ -n "$dirty" ]; then
+    failed=$((failed + 1))
+    reasons="${reasons:+$reasons$'\n'}unmet: check modified tracked files: $cmd ($src)"
+  elif [ "$rc" -ne 0 ]; then
     failed=$((failed + 1))
     reasons="${reasons:+$reasons$'\n'}unmet: check failed: $cmd ($src)"
   fi
@@ -167,7 +166,7 @@ if [ -z "$reasons" ]; then
   rc=0
   err=$("$SCRIPT_DIR/ledger" "$run_dir" run done 2>&1 >/dev/null) || rc=$?
   if [ "$rc" -eq 1 ]; then
-    reasons=$(printf '%s\n' "$err" | sed 's/^ledger: refused: //')
+    reasons=$(printf '%s\n' "$err" | LC_ALL=C sed 's/^ledger: refused: //')
   elif [ "$rc" -ne 0 ]; then
     printf '%s\n' "$err" >&2
     exit 2
@@ -175,7 +174,7 @@ if [ -z "$reasons" ]; then
 fi
 
 if [ -n "$reasons" ]; then
-  first=$(printf '%s\n' "$reasons" | sed -n '1p')
+  first=$(printf '%s\n' "$reasons" | LC_ALL=C sed -n '1p')
   "$SCRIPT_DIR/ledger" "$run_dir" run incomplete reason=requirements -- "$first"
   outcome=incomplete
 else
@@ -185,7 +184,7 @@ fi
 {
   printf '%s\n' "$outcome"
   if [ -n "$reasons" ]; then
-    printf '%s\n' "$reasons" | sed 's/^/- /'
+    printf '%s\n' "$reasons" | LC_ALL=C sed 's/^/- /'
   fi
   printf 'Checks log: checks/%s.md\n' "$sha"
 } >"$run_dir/outcome.md"

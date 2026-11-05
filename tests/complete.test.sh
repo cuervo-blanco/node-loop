@@ -224,10 +224,22 @@ head_of() {
   git -C "$(sed -n 's/^REPO=//p' "$1/meta.env")" rev-parse run
 }
 
-# checks_at <run-dir> [failed]: replace every `run checks` line by one for the current RUN_BRANCH HEAD.
+# log_entry <run-dir> <sha> <command> <exit>: append one entry, in the format `finish` writes, to checks/<sha>.md.
+log_entry() {
+  mkdir -p "$1/checks"
+  [ -f "$1/checks/$2.md" ] || printf '# Checks at %s\n' "$2" >"$1/checks/$2.md"
+  printf '\n## brief\n\n$ %s\nexit %s\n\n    output\n' "$3" "$4" >>"$1/checks/$2.md"
+}
+
+# checks_at <run-dir> [failed]: replace every `run checks` line by one for the current RUN_BRANCH HEAD, and
+# write a log of the brief's `true` command at that sha.
 checks_at() {
+  local sha
+  sha=$(head_of "$1")
   drop "$1" ' run checks '
-  put "$1" run checks "sha=$(head_of "$1")" "failed=${2:-0}"
+  put "$1" run checks "sha=$sha" "failed=${2:-0}"
+  rm -f "$1/checks/$sha.md"
+  log_entry "$1" "$sha" true 0
 }
 
 # done_run <review-body> [landing-content]: a run dir whose plan node 01-a is merged by one landing commit on branch `run`.
@@ -250,6 +262,7 @@ done_run() {
   git -C "$repo" commit -q -m "01-a: goal"
   printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=run\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
   printf '# 01-a: x\n\n## Review\n\n%s\n' "$1" >"$d/nodes/01-a.md"
+  printf '# Brief\n\n## Checks\n\n- `true`\n' >"$d/brief.md"
   printf '# Review package\n\n- Round: 1\n- Range: main..work (%s..%s)\n' "$base" "$work" >"$d/reviews/01-a-r1.md"
   printf '%s\n' "$PASS_JSON" >"$d/reviews/01-a-r1.json"
   printf '%s\n' "$PASS_JSON" >"$d/reviews/01-a-r1-f1.json"
@@ -263,6 +276,50 @@ done_run() {
   put "$d" council skipped -- standard
   checks_at "$d"
   printf '%s\n' "$d"
+}
+
+test_done_hand_written_checks_line_refused() {
+  local repo d base ledger_err
+  repo=$(make_repo)
+  d=$(new_tmp)
+  mkdir "$d/nodes" "$d/reviews"
+  base=$(git -C "$repo" rev-parse HEAD)
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=main\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  printf '# Brief\n\n## Checks\n\n- `false`\n' >"$d/brief.md"
+  : >"$d/ledger.md"
+  "$SCRIPTS/ledger" "$d" plan approved
+  "$SCRIPTS/ledger" "$d" council skipped -- no code
+  "$SCRIPTS/ledger" "$d" run checks "sha=$base" failed=0
+  ledger_err=$(new_tmp)/err
+  RC=0
+  "$SCRIPTS/ledger" "$d" run done 2>"$ledger_err" || RC=$?
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$(cat "$ledger_err")" "ledger: refused: unmet: required checks have not passed"
+  assert_not_contains "$(cat "$d/ledger.md")" " run done"
+}
+
+test_done_checks_log_incomplete() {
+  local d sha
+  d=$(done_run standard)
+  sha=$(head_of "$d")
+  printf '# 01-a: x\n\n## Acceptance\n\n- [ ] x - `echo two`\n\n## Review\n\nstandard\n' >"$d/nodes/01-a.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "command missing from the log"
+  assert_eq "unmet: required checks have not passed at ${sha:0:7}" "$OUT" "missing"
+  log_entry "$d" "$sha" "echo two" 1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "non-zero exit"
+  assert_eq "unmet: required checks have not passed at ${sha:0:7}" "$OUT" "non-zero"
+  : >"$d/checks/$sha.md"
+  log_entry "$d" "$sha" true 0
+  log_entry "$d" "$sha" "echo two" 0
+  run_complete done "$d"
+  assert_eq 0 "$RC" "complete log"
+  assert_eq "" "$OUT" "complete log"
+  printf '\n    $ echo three\n    exit 0\n' >>"$d/checks/$sha.md"
+  printf '# 01-a: x\n\n## Acceptance\n\n- [ ] x - `echo three`\n\n## Review\n\nstandard\n' >"$d/nodes/01-a.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "entry inside command output does not count"
 }
 
 test_done_fully_valid_run_is_met() {
@@ -471,12 +528,17 @@ test_done_zero_plan_nodes() {
   base=$(git -C "$repo" rev-parse HEAD)
   printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=main\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
   : >"$d/ledger.md"
+  printf '# Brief\n\n## Checks\n\n- `true`\n' >"$d/brief.md"
   put "$d" plan approved
   put "$d" council skipped -- no code
   run_complete done "$d"
   assert_eq 1 "$RC" "no checks yet"
   assert_eq "unmet: required checks have not passed at ${base:0:7}" "$OUT" "stdout"
   put "$d" run checks "sha=$base" failed=0
+  run_complete done "$d"
+  assert_eq 1 "$RC" "checks line without a log"
+  assert_eq "unmet: required checks have not passed at ${base:0:7}" "$OUT" "no log"
+  log_entry "$d" "$base" true 0
   run_complete done "$d"
   assert_eq 0 "$RC" "exit"
   assert_eq "" "$OUT" "stdout"
@@ -497,6 +559,8 @@ test_done_zero_plan_nodes_must_be_at_base_sha() {
   put "$d" plan approved
   put "$d" council skipped -- no code
   put "$d" run checks "sha=$(git -C "$repo" rev-parse old)" failed=0
+  printf '# Brief\n\n## Checks\n\n- `true`\n' >"$d/brief.md"
+  log_entry "$d" "$(git -C "$repo" rev-parse old)" true 0
   run_complete done "$d"
   assert_eq 1 "$RC" "exit"
   assert_contains "$OUT" "unmet: no plan nodes but old"

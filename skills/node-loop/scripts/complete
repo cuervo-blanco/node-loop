@@ -23,16 +23,21 @@
 #      starts with `clean` and no `## Verified` item has a first word (ignoring leading `*` `[` backtick and trailing
 #      `:` `,` `*` `]` backtick) of `blocker` or `major`;
 #   (a council decision of `skipped` is still unmet when the policy says `run`)
-#   6. the last `run checks` line follows the last `merged` line, its sha prefixes RUN_BRANCH HEAD and failed is 0.
+#   6. the last `run checks` line follows the last `merged` line, its sha prefixes RUN_BRANCH HEAD and failed is 0, and
+#      <run-dir>/checks/<full RUN_BRANCH HEAD sha>.md (written by `finish`) holds, for every required command (collected
+#      by checks.sh as `finish` collects them), a `$ <command>` entry whose next unindented line is `exit 0`; a missing brief or
+#      brief without a `## Checks` command is unmet too.
 # Output: one `unmet: <reason>` line per problem on stdout.
 # Exit codes: 0 all met, 1 unmet, 2 usage or input error (bad id or round, missing run dir or plan node file, missing
-#   meta.env key, git failure, policy review or policy council exit 2).
+#   meta.env key, git failure, unroutable specialist, policy review or policy council exit 2).
 set -euo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 NODE_RE='^[0-9]{2}-[a-z0-9-]+$'
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/sections.sh"
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/checks.sh"
 
 usage() {
   printf 'complete: %s\n' "$1" >&2
@@ -136,7 +141,7 @@ patch_id() {
 check_done() {
   local run_dir=$1 ledger_file="$1/ledger.md" var f id ids merged_ids node_ids out rc subject hash
   local commits="" landing="" c n i k pkg range base head want got head_sha short base_full
-  local unmet="" last_merged dec dec_n dec_ev dec_verdict dec_blockers chk chk_n chk_sha chk_failed council_decision pairs queued_ids required_ids
+  local unmet="" last_merged dec dec_n dec_ev dec_verdict dec_blockers chk chk_n chk_sha chk_failed chk_ok council_decision pairs queued_ids required_ids
   [ -f "$run_dir/meta.env" ] || usage "missing $run_dir/meta.env"
   [ -f "$ledger_file" ] || ledger_file=/dev/null
   REPO="" RUN_BRANCH="" BASE_SHA=""
@@ -344,15 +349,43 @@ EOF
       }
     }
     END { if (n) print n, s, f }' "$ledger_file")
+  chk_ok=1
   if [ -z "$chk" ]; then
-    add "required checks have not passed at ${head_sha:0:7}"
+    chk_ok=0
   else
     read -r chk_n chk_sha chk_failed <<EOF
 $chk
 EOF
     if [ "$chk_n" -le "$last_merged" ] || [ "$chk_failed" != 0 ] || [ "$chk_sha" = none ] || [[ "$head_sha" != "$chk_sha"* ]]; then
-      add "required checks have not passed at ${head_sha:0:7}"
+      chk_ok=0
     fi
+  fi
+  # The ledger line is only a claim: every required command needs a passing entry in the log `finish` wrote.
+  if [ "$chk_ok" -eq 1 ]; then
+    rc=0
+    collect_checks "$run_dir" "$SCRIPT_DIR" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      exit 2
+    elif [ "$rc" -ne 0 ] || [ ! -f "$run_dir/checks/$head_sha.md" ]; then
+      chk_ok=0
+    else
+      i=0
+      while [ "$i" -lt "$NCMDS" ]; do
+        if ! CHECK_CMD="${CMDS[$i]}" awk '
+          BEGIN { want = "$ " ENVIRON["CHECK_CMD"] }
+          /^ / { next }
+          next_is_exit { next_is_exit = 0; if ($0 == "exit 0") ok = 1; else bad = 1 }
+          $0 == want { next_is_exit = 1 }
+          END { exit (ok && !bad) ? 0 : 1 }' "$run_dir/checks/$head_sha.md"; then
+          chk_ok=0
+          break
+        fi
+        i=$((i + 1))
+      done
+    fi
+  fi
+  if [ "$chk_ok" -eq 0 ]; then
+    add "required checks have not passed at ${head_sha:0:7}"
   fi
 
   if [ -n "$unmet" ]; then

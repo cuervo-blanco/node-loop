@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/finish: required checks run at the final RUN_BRANCH revision in a throwaway worktree.
+# Tests for scripts/finish: each required check runs in its own fresh clone at the final RUN_BRANCH revision.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -66,15 +66,6 @@ Checks log: checks/$sha.md" "$(cat "$d/outcome.md")" "outcome.md"
   assert_repo_untouched "$d"
 }
 
-test_locked_worktree_is_still_removed() {
-  local d
-  d=$(new_run main '- `git worktree lock .`')
-  plan_done "$d"
-  run_finish "$d"
-  assert_eq 0 "$RC" "exit"
-  assert_repo_untouched "$d"
-}
-
 test_failing_check_ends_incomplete() {
   local d sha
   d=$(new_run main '- `echo boom-output; false`')
@@ -107,7 +98,204 @@ test_brief_without_check_command_exits_2() {
   assert_repo_untouched "$d"
 }
 
-test_acceptance_runs_in_a_worktree_at_run_branch_head() {
+test_check_modifying_tracked_file_fails() {
+  local d sha repo
+  d=$(new_run main '- `printf fixed > README.md`
+- `test "$(cat README.md)" = fixed`')
+  repo=$(repo_of "$d")
+  printf 'original\n' >"$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -q -m readme
+  plan_done "$d"
+  sha=$(git -C "$repo" rev-parse main)
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: check modified tracked files: printf fixed > README.md (brief)" "modified reason"
+  assert_contains "$OUT" "unmet: check failed: test \"\$(cat README.md)\" = fixed (brief)" "later check runs on the recorded revision"
+  assert_eq "OUTCOME=incomplete" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+  assert_contains "$(cat "$d/checks/$sha.md")" "check modified tracked files" "log"
+  assert_contains "$(last_lines "$d" 2)" "run checks sha=$sha failed=2" "checks line"
+  assert_eq "original" "$(git -C "$repo" show "$sha:README.md")" "recorded revision untouched"
+  assert_repo_untouched "$d"
+}
+
+test_skip_worktree_edit_is_failed() {
+  local d repo
+  d=$(new_run main '- `git update-index --skip-worktree README.md; printf fixed > README.md`
+- `test "$(cat README.md)" = fixed`')
+  repo=$(repo_of "$d")
+  printf 'original\n' >"$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -q -m readme
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: check modified tracked files: git update-index --skip-worktree README.md; printf fixed > README.md (brief)" "hidden edit detected"
+  assert_contains "$OUT" "unmet: check failed: test \"\$(cat README.md)\" = fixed (brief)" "later check sees the recorded file"
+}
+
+test_replace_ref_does_not_hide_edit() {
+  local d
+  d=$(new_run main '- `printf fixed >f.txt; git add f.txt; c=$(git commit-tree "$(git write-tree)" -m x); git replace HEAD "$c"; git reset -q --hard HEAD`
+- `test "$(cat f.txt)" = fixed`')
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: check failed: test \"\$(cat f.txt)\" = fixed (brief)" "later check does not see the replaced content"
+}
+
+test_sparse_checkout_does_not_reach_next_check() {
+  local d
+  d=$(new_run main '- `git sparse-checkout set --no-cone /nothing/ >/dev/null 2>&1`
+- `test -f README.md`')
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_not_contains "$OUT" "unmet: check failed: test -f README.md" "later check sees README.md"
+  assert_contains "$(cat "$d/checks/$(git -C "$(repo_of "$d")" rev-parse main).md")" 'exit 0' "later check passed"
+}
+
+test_each_check_gets_fresh_clone() {
+  local d repo sha
+  d=$(new_run main '- `printf fixed > README.md`
+- `test "$(cat README.md)" = original`')
+  repo=$(repo_of "$d")
+  printf 'original\n' >"$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -q -m readme
+  plan_done "$d"
+  sha=$(git -C "$repo" rev-parse main)
+  run_finish "$d"
+  assert_contains "$(grep -A1 -F '$ test "$(cat README.md)" = original' "$d/checks/$sha.md")" "exit 0" "second command ran on the recorded content"
+}
+
+test_check_cannot_touch_repo_git() {
+  local d repo before after
+  d=$(new_run main '- `git checkout -q -b other && git config user.name hacker && git config user.email h@x && git replace HEAD "$(git commit-tree "HEAD^{tree}" -m x)" && git branch -f main other && git tag t1 && test "$(git rev-parse --abbrev-ref HEAD)" = other`
+- `true`')
+  repo=$(repo_of "$d")
+  git -C "$repo" branch side
+  plan_done "$d"
+  snap() { { git -C "$repo" for-each-ref; git -C "$repo" symbolic-ref HEAD; cat "$repo/.git/config"; } | cksum; }
+  before=$(snap)
+  run_finish "$d"
+  after=$(snap)
+  assert_eq "$before" "$after" "refs, HEAD and config of REPO"
+  assert_eq "" "$(git -C "$repo" for-each-ref refs/replace)" "no replace ref"
+  assert_contains "$(cat "$d"/checks/*.md)" "$(printf '$ git checkout -q -b other')" "hostile command logged"
+  assert_contains "$(cat "$d"/checks/*.md)" "HEAD is not the recorded revision" "the whole hostile chain ran; HEAD move detected"
+}
+
+test_check_cannot_redirect_inspection_into_repo() {
+  local d repo before after
+  d=$(new_run main '- `p=$PWD; cd ..; rm -rf "$p"; ln -s "$OLDPWD_REPO" "$p"`
+- `true`')
+  repo=$(repo_of "$d")
+  plan_done "$d"
+  snap() { { cat "$repo/.git/config"; ls "$repo/.git/info" 2>/dev/null; } | cksum; }
+  before=$(snap)
+  OLDPWD_REPO=$repo run_finish "$d"
+  after=$(snap)
+  assert_eq "$before" "$after" "REPO config and info"
+  assert_contains "$OUT" "unmet: check modified tracked files" "swapped clone is failed"
+}
+
+test_undeletable_clone_does_not_abort_finish() {
+  local d
+  d=$(new_run main '- `mkdir ro && touch ro/f && chmod a-w ro`
+- `true`')
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "OUTCOME=done" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+}
+
+test_global_git_config_does_not_fail_untouched_clone() {
+  local d
+  d=$(new_run main '- `true`')
+  plan_done "$d"
+  printf '[core]\n\tautocrlf = true\n' >"$d/gitconfig"
+  RC=0
+  OUT=$(GIT_CONFIG_GLOBAL="$d/gitconfig" "$SCRIPTS/finish" "$d" 2>"$ERR_FILE") || RC=$?
+  assert_eq 0 "$RC" "exit"
+}
+
+test_leftover_own_clone_write_does_not_reach_next_check() {
+  local d repo
+  d=$(new_run main '- `p=$PWD; echo "$p" >> "$PWDLOG"; (sleep 1; printf fixed > "$p/README.md"; sleep 2; printf "original\n" > "$p/README.md") >/dev/null 2>&1 </dev/null &`
+- `echo "$PWD" >> "$PWDLOG"; sleep 2; test "$(cat README.md)" = original`')
+  repo=$(repo_of "$d")
+  printf 'original\n' >"$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -q -m readme
+  plan_done "$d"
+  PWDLOG="$d/pwdlog"
+  export PWDLOG
+  run_finish "$d"
+  unset PWDLOG
+  assert_not_contains "$OUT" "unmet: check failed" "second check ran on the recorded content"
+  assert_not_contains "$OUT" "modified tracked files" "no check modified tracked files"
+  assert_eq 2 "$(sort -u "$d/pwdlog" | wc -l | tr -d ' ')" "each check ran in a clone of its own"
+  assert_eq "" "$(while read -r p; do [ ! -e "$p" ] || echo "$p"; done <"$d/pwdlog")" "clones are deleted"
+}
+
+test_filter_cannot_hide_modification() {
+  local d repo
+  d=$(new_run main '- `git config filter.e.clean "sed s/fixedxxx/original/"; git config filter.e.smudge cat; echo "README.md filter=e" >> "$(git rev-parse --git-common-dir)/info/attributes"; printf fixedxxx > README.md`
+- `test "$(cat README.md)" = original`')
+  repo=$(repo_of "$d")
+  printf 'original\n' >"$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -q -m readme
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: check modified tracked files: git config filter.e.clean" "hidden edit detected"
+}
+
+test_non_utf8_check_output() {
+  local d
+  d=$(new_run main '- `printf "\377\n"`
+- `true`')
+  plan_done "$d"
+  RC=0
+  OUT=$(LC_ALL=en_US.UTF-8 "$SCRIPTS/finish" "$d" 2>"$ERR_FILE") || RC=$?
+  assert_eq 0 "$RC" "exit"
+  assert_eq "OUTCOME=done" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+  assert_eq 2 "$(grep -c '^exit 0$' "$d"/checks/*.md)" "both commands logged"
+}
+
+test_output_fences_do_not_break_the_log() {
+  local d
+  d=$(new_run main '- `printf "\140\140\140\n"`
+- `true`')
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "OUTCOME=done" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+}
+
+test_removed_clone_fails_the_check() {
+  local d
+  d=$(new_run main '- `cd ..; rm -rf clone`
+- `true`')
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: check modified tracked files: cd ..; rm -rf clone (brief)" "a check that removes its clone counts as failed"
+}
+
+test_default_remote_name_config_does_not_break_the_clone() {
+  local d
+  d=$(new_run main '- `true`')
+  plan_done "$d"
+  printf '[clone]\n\tdefaultRemoteName = upstream\n' >"$d/gitconfig"
+  RC=0
+  OUT=$(GIT_CONFIG_GLOBAL="$d/gitconfig" "$SCRIPTS/finish" "$d" 2>"$ERR_FILE") || RC=$?
+  assert_eq 0 "$RC" "exit"
+}
+
+test_acceptance_runs_in_a_clone_at_run_branch_head() {
   local d repo sha
   d=$(new_run run '- `true`')
   repo=$(repo_of "$d")
@@ -117,7 +305,7 @@ test_acceptance_runs_in_a_worktree_at_run_branch_head() {
   git -C "$repo" commit -q -m "01-a: goal"
   git -C "$repo" checkout -q main
   sha=$(git -C "$repo" rev-parse run)
-  printf '# 01-a: x\n\n## Acceptance\n\n- [ ] runs in a worktree - `test -f .git && test -f only-on-run.txt && touch leaked.flag`\n- [ ] no command here\n- [ ] dup - `true`\n' >"$d/nodes/01-a.md"
+  printf '# 01-a: x\n\n## Acceptance\n\n- [ ] runs in a clone - `test -e .git && test -f only-on-run.txt && touch leaked.flag`\n- [ ] no command here\n- [ ] dup - `true`\n' >"$d/nodes/01-a.md"
   plan_done "$d"
   run_finish "$d"
   assert_eq 1 "$RC" "exit (plan node not merged)"
@@ -125,7 +313,7 @@ test_acceptance_runs_in_a_worktree_at_run_branch_head() {
   assert_not_contains "$OUT" "check failed" "no command failed"
   assert_contains "$(last_lines "$d" 3)" "run checks sha=$sha failed=0" "checks line"
   assert_contains "$(cat "$d/checks/$sha.md")" '## 01-a acceptance' "source"
-  assert_contains "$(cat "$d/checks/$sha.md")" '$ test -f .git && test -f only-on-run.txt && touch leaked.flag' "command"
+  assert_contains "$(cat "$d/checks/$sha.md")" '$ test -e .git && test -f only-on-run.txt && touch leaked.flag' "command"
   assert_eq 1 "$(grep -c '^\$ true$' "$d/checks/$sha.md")" "duplicate ran once"
   [ ! -e "$repo/leaked.flag" ] || fail "command ran in REPO"
   assert_repo_untouched "$d"
