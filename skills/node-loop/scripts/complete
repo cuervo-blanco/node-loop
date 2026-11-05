@@ -22,8 +22,8 @@
 #      it is `council done verdict=clean blockers=0` when the policy says `run` (`council done verdict=fix` is unmet either way);
 #      when a `council done` follows the last `merged` line, the last one decides even if `council skipped` comes after it;
 #      a `council done verdict=clean` decision is recomputed from <run-dir>/council/verdict.md: its `## Verdict` first line
-#      starts with `clean` and no `## Verified` item has a first word (ignoring leading `*` `[` backtick and trailing
-#      `:` `,` `*` `]` backtick) of `blocker` or `major`;
+#      starts with `clean` and no `## Verified` list item (marker `-` `*` `+` `N.` or `N)`) has a first word (ignoring leading
+#      `*` `[` backtick and trailing `:` `,` `*` `]` backtick) of `blocker` or `major`; a file with no `## Verified` heading is unmet;
 #   (a council decision of `skipped` is still unmet when the policy says `run`)
 #   6. the last `run checks` line follows the last `merged` line, its sha prefixes RUN_BRANCH HEAD and failed is 0, and
 #      <run-dir>/checks/<full RUN_BRANCH HEAD sha>.md (written by `finish`) holds, for every required command (collected
@@ -334,10 +334,13 @@ EOF
         local vmd="$run_dir/council/verdict.md" vfirst vbad
         if [ ! -f "$vmd" ]; then
           add "council verdict.md missing"
+        elif [ "$(uncomment <"$vmd" | grep -Ec '^## +Verified[[:space:]]*$')" -eq 0 ]; then
+          add "council verdict.md has no ## Verified section"
         else
           vfirst=$(first_line "$vmd" Verdict)
-          vbad=$(items "$vmd" Verified | awk '
-            {
+          vbad=$(section "$vmd" Verified | uncomment | awk '
+            /^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]/ {
+              sub(/^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+/, "")
               w = tolower($1)
               sub(/^[*[`]+/, "", w)
               sub(/[]:,*`]+$/, "", w)

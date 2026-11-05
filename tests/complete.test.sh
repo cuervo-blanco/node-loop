@@ -700,6 +700,60 @@ test_done_council_recomputed_from_verdict_md() {
   assert_eq "" "$OUT" "clean with nits"
 }
 
+# verdict_raw <run-dir> <verified-line>: write a clean council/verdict.md whose ## Verified holds exactly that line.
+verdict_raw() {
+  mkdir -p "$1/council"
+  printf '# Council verdict\n\n## Verdict\n\nclean\n\n## Verified\n\n%s\n' "$2" >"$1/council/verdict.md"
+}
+
+test_done_verdict_md_any_list_marker() {
+  local d line
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=clean blockers=0
+  for line in '* major [1] a.sh:3 x' '+ major [1] a.sh:3 x' '1. major [1] a.sh:3 x' '2) blocker [1] a.sh:3 x'; do
+    verdict_raw "$d" "$line"
+    run_complete done "$d"
+    assert_eq 1 "$RC" "exit for $line"
+    assert_eq "unmet: council verdict.md lists unresolved blocker or major findings" "$OUT" "stdout for $line"
+  done
+  verdict_raw "$d" '* nit [1] a.sh:3 x'
+  run_complete done "$d"
+  assert_eq 0 "$RC" "nit exit"
+  assert_eq "" "$OUT" "nit stdout"
+}
+
+test_done_verdict_md_needs_verified_section() {
+  local d
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=clean blockers=0
+  mkdir -p "$d/council"
+  printf '# Council verdict\n\n## Verdict\n\nclean\n' >"$d/council/verdict.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "no heading exit"
+  assert_eq "unmet: council verdict.md has no ## Verified section" "$OUT" "no heading stdout"
+  printf '\n## Verified\n' >>"$d/council/verdict.md"
+  run_complete done "$d"
+  assert_eq 0 "$RC" "empty section exit"
+  assert_eq "" "$OUT" "empty section stdout"
+}
+
+test_done_verdict_md_large_clean() {
+  local d i
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=clean blockers=0
+  mkdir -p "$d/council"
+  {
+    printf '# Council verdict\n\n## Verdict\n\nclean\n\n## Verified\n\n- nit [1] a.sh:3 x\n\n## Rejected\n\n'
+    for ((i = 0; i < 800; i++)); do printf -- '- rejected item number %s with padding text\n' "$i"; done
+  } >"$d/council/verdict.md"
+  run_complete done "$d"
+  assert_eq 0 "$RC" "large clean exit"
+  assert_eq "" "$OUT" "large clean stdout"
+}
+
 test_done_queued_plan_node_without_file() {
   local d
   d=$(done_run standard)
