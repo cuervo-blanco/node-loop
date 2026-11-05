@@ -389,6 +389,7 @@ test_done_council_verdicts() {
   assert_eq 1 "$RC" "fix"
   assert_eq "unmet: council verdict fix with 1 blockers" "$OUT" "stdout"
   put "$d" council done verdict=clean blockers=0
+  verdict_md "$d" clean "nit, [1], a.sh:3, fine"
   run_complete done "$d"
   assert_eq 0 "$RC" "clean last"
   assert_eq "" "$OUT" "stdout"
@@ -546,6 +547,81 @@ test_done_submodule_config_does_not_hide_a_gitlink_difference() {
   run_complete done "$d"
   assert_eq 1 "$RC" "submodule=log exit"
   assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "submodule=log stdout"
+}
+
+# verdict_md <run-dir> <verdict-line> [verified-item...]: write council/verdict.md.
+verdict_md() {
+  local d=$1 v=$2 item
+  shift 2
+  mkdir -p "$d/council"
+  {
+    printf '# Council verdict\n\n## Verdict\n\n%s\n\n## Verified\n\n' "$v"
+    for item in "$@"; do
+      printf -- '- %s\n' "$item"
+    done
+  } >"$d/council/verdict.md"
+}
+
+test_done_council_recomputed_from_verdict_md() {
+  local d
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=clean blockers=0
+  run_complete done "$d"
+  assert_eq 1 "$RC" "no verdict.md"
+  assert_eq "unmet: council verdict.md missing" "$OUT" "no verdict.md"
+  verdict_md "$d" clean "major, [1], a.sh:3, unresolved"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "major item"
+  assert_eq "unmet: council verdict.md lists unresolved blocker or major findings" "$OUT" "major item"
+  verdict_md "$d" clean '**Blocker**: x'
+  run_complete done "$d"
+  assert_eq 1 "$RC" "decorated blocker item"
+  verdict_md "$d" fix "nit, [1], a.sh:3, fine"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "verdict line not clean"
+  verdict_md "$d" clean "nit, [1], a.sh:3, fine"
+  run_complete done "$d"
+  assert_eq 0 "$RC" "clean with nits"
+  assert_eq "" "$OUT" "clean with nits"
+}
+
+test_done_queued_plan_node_without_file() {
+  local d
+  d=$(done_run standard)
+  rm "$d/nodes/01-a.md"
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" 01-a queued wave=1 deps=none
+  put "$d" 01-a implement round=1 agent=x
+  put "$d" 01-a fail round=1
+  put "$d" 01-a blocked round=1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: 01-a not integrated (last event: blocked)"
+  assert_contains "$OUT" "unmet: 01-a: plan node file missing"
+}
+
+test_done_whitespace_landing_differs() {
+  local d repo base work short
+  d=$(done_run standard)
+  repo=$(sed -n 's/^REPO=//p' "$d/meta.env")
+  base=$(sed -n 's/^BASE_SHA=//p' "$d/meta.env")
+  git -C "$repo" checkout -q work
+  printf 'if True:\n    print(1)\n' >"$repo/a.py"
+  git -C "$repo" add a.py
+  git -C "$repo" commit -q -m wip2
+  work=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q run
+  printf 'if True:\nprint(1)\n' >"$repo/a.py"
+  git -C "$repo" add a.py
+  git -C "$repo" commit -q --amend --no-edit
+  printf '# Review package\n\n- Round: 1\n- Range: main..work (%s..%s)\n' "$base" "$work" >"$d/reviews/01-a-r1.md"
+  checks_at "$d"
+  short=$(git -C "$repo" rev-parse --short=7 run)
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: 01-a: landed commit $short differs from the range reviewed in round 1"
 }
 
 test_done_unreadable_review_range_exits_2() {
