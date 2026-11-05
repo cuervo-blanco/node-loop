@@ -7,12 +7,13 @@
 #   policy plan <run-dir> <route>     print MODE=<max(route, floor)> and MIN=<floor>
 #   policy review <run-dir> <node-id> print LEVEL=, MIN=, REVIEWERS=<1 + focuses>, then one FOCUS=<text> per focus
 #   policy council <run-dir>          print `run` when some plan node resolves to council, else `skip`
-#   policy limits <run-dir>           print ROUNDS=<n>, CONCURRENCY=<n>, ELAPSED=<minutes> (defaults 4, 4, 240)
+#   policy limits <run-dir>           print ROUNDS=<n>, CONCURRENCY=<n>, ELAPSED=<minutes>, COUNCILS=<n> (defaults 4, 4, 240, 2)
 # Exit codes: 0 ok (check: valid and silent), 1 problems (check), invalid declared level or focus/level mismatch (review),
 #             a plan node failing review (council); 2 usage or input error (missing file or plan node, bad id,
 #             unknown route, invalid policy snapshot, missing run dir or POLICY file).
 # The floors and limits come from POLICY in <run-dir>/meta.env (the run's snapshot); unset means the lowest floors, direct and standard,
-# and the default limits. Optional sections `## Rounds`, `## Concurrency`, `## Elapsed` each hold one positive integer.
+# and the default limits. Optional sections `## Rounds`, `## Concurrency`, `## Elapsed`, `## Councils` each hold one positive integer.
+# When meta.env has no POLICY (or an empty one) and <run-dir>/policy.md exists, that file is the snapshot.
 # Effective review level = max(declared `## Review` level, floor, highest `escalate` level for the id in <run-dir>/ledger.md).
 # Each distinct focus is listed once (exact match, first occurrence wins), so REVIEWERS = 1 + distinct focuses.
 # Markdown is parsed by the sourced sections.sh.
@@ -28,6 +29,7 @@ FLOOR_LEVEL=standard
 LIMIT_ROUNDS=4
 LIMIT_CONCURRENCY=4
 LIMIT_ELAPSED=240
+LIMIT_COUNCILS=2
 
 usage() {
   printf 'policy: %s\n' "$1" >&2
@@ -90,7 +92,7 @@ check_file() {
       I:*) check_int_section "$file" "${line#I:}" ;;
     esac
   done < <(awk '
-    BEGIN { known["Planning"] = 1; known["Review"] = 1; known["Rounds"] = 1; known["Concurrency"] = 1; known["Elapsed"] = 1 }
+    BEGIN { known["Planning"] = 1; known["Review"] = 1; known["Rounds"] = 1; known["Concurrency"] = 1; known["Elapsed"] = 1; known["Councils"] = 1 }
     /^##[^#[:space:]]/ { print "P:heading must be written exactly \"## <Heading>\" with a single space: " $0; next }
     /^##[[:space:]]/ {
       # section() reads the heading after any amount of whitespace, so this one still counts; the spacing is the problem.
@@ -107,6 +109,7 @@ check_file() {
       if (count["Rounds"] == 1) print "I:Rounds"
       if (count["Concurrency"] == 1) print "I:Concurrency"
       if (count["Elapsed"] == 1) print "I:Elapsed"
+      if (count["Councils"] == 1) print "I:Councils"
     }
   ' < <(uncomment <"$file"))
 }
@@ -132,7 +135,12 @@ load_floors() {
   LIMIT_ROUNDS=4
   LIMIT_CONCURRENCY=4
   LIMIT_ELAPSED=240
-  [ -n "$POLICY" ] || return 0
+  LIMIT_COUNCILS=2
+  if [ -z "$POLICY" ]; then
+    # No snapshot named in meta.env: a policy.md a human wrote into the run dir is the snapshot.
+    [ -f "$run_dir/policy.md" ] || return 0
+    POLICY="$run_dir/policy.md"
+  fi
   [ -f "$POLICY" ] || usage "POLICY names a missing file: $POLICY"
   problems=$(check_file "$POLICY")
   if [ -n "$problems" ]; then
@@ -149,6 +157,8 @@ load_floors() {
   [ -z "$value" ] || LIMIT_CONCURRENCY=$value
   value=$(first_line "$POLICY" Elapsed)
   [ -z "$value" ] || LIMIT_ELAPSED=$value
+  value=$(first_line "$POLICY" Councils)
+  [ -z "$value" ] || LIMIT_COUNCILS=$value
 }
 
 cmd_plan() {
@@ -268,6 +278,7 @@ cmd_limits() {
   printf 'ROUNDS=%s\n' "$LIMIT_ROUNDS"
   printf 'CONCURRENCY=%s\n' "$LIMIT_CONCURRENCY"
   printf 'ELAPSED=%s\n' "$LIMIT_ELAPSED"
+  printf 'COUNCILS=%s\n' "$LIMIT_COUNCILS"
 }
 
 [ "$#" -ge 1 ] || usage "expected a subcommand"

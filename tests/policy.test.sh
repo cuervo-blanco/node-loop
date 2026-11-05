@@ -323,7 +323,7 @@ test_limits_defaults_without_policy() {
   d=$(new_run)
   run_policy limits "$d"
   assert_eq 0 "$RC" "exit code"
-  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240')" "$OUT" "stdout"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=2')" "$OUT" "stdout"
 }
 
 test_limits_defaults_without_meta_env() {
@@ -331,7 +331,7 @@ test_limits_defaults_without_meta_env() {
   d=$(new_tmp)
   run_policy limits "$d"
   assert_eq 0 "$RC" "exit code"
-  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240')" "$OUT" "stdout"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=2')" "$OUT" "stdout"
 }
 
 test_limits_read_from_snapshot() {
@@ -339,7 +339,7 @@ test_limits_read_from_snapshot() {
   d=$(new_run $'## Rounds\n\n2\n\n## Concurrency\n\n1\n\n## Elapsed\n\n30\n')
   run_policy limits "$d"
   assert_eq 0 "$RC" "exit code"
-  assert_eq "$(printf 'ROUNDS=2\nCONCURRENCY=1\nELAPSED=30')" "$OUT" "stdout"
+  assert_eq "$(printf 'ROUNDS=2\nCONCURRENCY=1\nELAPSED=30\nCOUNCILS=2')" "$OUT" "stdout"
 }
 
 test_limits_partial_snapshot_keeps_defaults() {
@@ -347,7 +347,7 @@ test_limits_partial_snapshot_keeps_defaults() {
   d=$(new_run $'## Elapsed\n\n<!-- minutes -->\n90\n')
   run_policy limits "$d"
   assert_eq 0 "$RC" "exit code"
-  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=90')" "$OUT" "stdout"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=90\nCOUNCILS=2')" "$OUT" "stdout"
 }
 
 test_check_accepts_all_five_headings() {
@@ -408,6 +408,48 @@ test_limits_missing_policy_file_and_run_dir_and_args() {
   assert_eq 2 "$RC" "missing run dir"
   run_policy limits
   assert_eq 2 "$RC" "no args"
+}
+
+test_limits_read_run_copy_without_policy_key() {
+  local repo home d
+  repo=$(make_repo)
+  home=$(new_tmp)
+  d=$(cd "$repo" && NODE_LOOP_HOME="$home" "$SCRIPTS/run-init" "Run copy goal" | tail -n 1)
+  assert_not_contains "$(cat "$d/meta.env")" 'POLICY='
+  [ ! -f "$d/policy.md" ] || fail "run-init wrote policy.md without a repo policy"
+  run_policy limits "$d"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=2')" "$OUT" "defaults before the human writes the copy"
+  printf '## Rounds\n\n6\n' >"$d/policy.md"
+  run_policy limits "$d"
+  assert_eq 0 "$RC" "exit code"
+  assert_eq "$(printf 'ROUNDS=6\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=2')" "$OUT" "stdout"
+  printf '## Rounds\n\n0\n' >"$d/policy.md"
+  run_policy limits "$d"
+  assert_eq 2 "$RC" "invalid run copy"
+  assert_contains "$ERR" 'invalid policy snapshot'
+}
+
+test_councils_limit() {
+  local f d
+  f=$(new_tmp)/policy.md
+  printf '## Councils\n\n3\n' >"$f"
+  run_policy check "$f"
+  assert_eq 0 "$RC" "3 is valid"
+  assert_eq "" "$OUT" "stdout"
+  printf '## Councils\n\n0\n' >"$f"
+  run_policy check "$f"
+  assert_eq 1 "$RC" "0 is rejected"
+  assert_contains "$OUT" 'is not a positive integer'
+  printf '## Councils\n\n2\n3\n' >"$f"
+  run_policy check "$f"
+  assert_eq 1 "$RC" "two value lines are rejected"
+  assert_contains "$OUT" 'more than one value line'
+  d=$(new_run $'## Councils\n\n3\n')
+  run_policy limits "$d"
+  assert_eq "$(printf 'ROUNDS=4\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=3')" "$OUT" "with the section"
+  d=$(new_run $'## Rounds\n\n5\n')
+  run_policy limits "$d"
+  assert_eq "$(printf 'ROUNDS=5\nCONCURRENCY=4\nELAPSED=240\nCOUNCILS=2')" "$OUT" "without the section"
 }
 
 run_tests
