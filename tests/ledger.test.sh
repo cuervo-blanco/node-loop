@@ -148,4 +148,24 @@ test_ruled_removed() {
   assert_eq 2 "$(ledger_rc "$d" 01-a ruled round=4 findings=1)" "ruled removed"
 }
 
+test_refused_line_appends_nothing() {
+  local d err rc=0
+  d=$(new_run)
+  err=$("$SCRIPTS/ledger" "$d" 01-a implement round=5 agent=Impl 2>&1 >/dev/null) || rc=$?
+  assert_eq 1 "$rc" "exit code"
+  assert_contains "$err" 'ledger: refused: limit rounds:'
+  assert_eq 0 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "ledger stays empty"
+  "$SCRIPTS/ledger" "$d" 01-a implement round=4 agent=Impl
+  assert_eq 1 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "allowed line appended"
+}
+
+test_ungated_events_still_append() {
+  local d
+  d=$(new_run)
+  "$SCRIPTS/ledger" "$d" 01-a queued wave=1 deps=none
+  "$SCRIPTS/ledger" "$d" 01-a fail round=9 blockers=1 majors=0
+  "$SCRIPTS/ledger" "$d" council skipped
+  assert_eq 3 "$(wc -l <"$d/ledger.md" | tr -d ' ')" "three lines"
+}
+
 run_tests
