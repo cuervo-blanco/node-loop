@@ -4,14 +4,15 @@
 # Usage: require <run-dir> <subject> <event> [k=v...]
 # Gates (limits come from `policy limits <run-dir>`, state from <run-dir>/ledger.md; a missing ledger is empty):
 #   <id> implement round=K   round order (R = round of the plan node's last implement line, 0 when none; E = its last event
-#                            ignoring depth and escalate; K must equal R when E is implement or review, else R + 1),
-#                            limit rounds (K > ROUNDS), limit concurrency (other plan nodes whose last event, ignoring
-#                            depth and escalate, is implement or review >= CONCURRENCY), limit elapsed
+#                            ignoring depth and escalate; K must equal R only when E is implement (a crash re-dispatch),
+#                            else R + 1), limit rounds (K > ROUNDS), limit concurrency (other plan nodes whose last event,
+#                            ignoring depth and escalate, is implement or review >= CONCURRENCY), limit elapsed
 #   <id> review              limit elapsed
 #   scout start, plan start  limit elapsed
 #   <id> pass round=K        round order (K must equal R), then delegated to `complete pass <run-dir> <id> K`: its unmet
 #                            lines and exit code are returned as they are
 #   run done                 delegated to `complete done <run-dir>`: its unmet lines and exit code are returned as they are
+#   run start                refused with `run already started` when the ledger already holds a `run start` line
 #   council start            limit councils (COUNCILS `council done` lines already in the ledger), limit elapsed
 # Elapsed: the session starts at the last `run start`, or at the last `run resume` whose preceding `run` line is
 # `run incomplete` (a resume after a crash keeps the earlier clock); none: no gate. Refused when the whole
@@ -96,6 +97,12 @@ case "$event" in
   review) [ "$is_node" -eq 1 ] && gate=elapsed ;;
   start)
     case "$subject" in
+      run)
+        if awk '$2 == "run" && $3 == "start" { found = 1 } END { exit !found }' "$ledger_file"; then
+          printf 'run already started\n'
+          exit 1
+        fi
+        ;;
       scout | plan) gate=elapsed ;;
       council) gate=council ;;
     esac
@@ -148,7 +155,7 @@ if [ "$gate" = implement ]; then
   cur=${state% *}
   last=${state#* }
   case "$last" in
-    implement | review) next=$cur ;;
+    implement) next=$cur ;;
     *) next=$((cur + 1)) ;;
   esac
   if [ "$(strip_zeros "$round")" != "$next" ]; then

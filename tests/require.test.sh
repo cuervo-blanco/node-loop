@@ -119,17 +119,45 @@ test_implement_round_order() {
   assert_eq 1 "$RC" "after blocked"
   run_require "$d" 01-a implement round=2 agent=x
   assert_eq 0 "$RC" "next round after blocked"
-  # Re-dispatch of the in-flight round: implement or review last, depth and escalate ignored.
+  # Re-dispatch after a crash: only a last implement keeps the round; depth and escalate are ignored.
   d=$(new_run)
   put "$d" "$(ago 1)" 01-a implement round=1 agent=x
   run_require "$d" 01-a implement round=1 agent=y
   assert_eq 0 "$RC" "re-dispatch at implement"
   run_require "$d" 01-a implement round=2 agent=y
   assert_eq 1 "$RC" "skip ahead at implement"
-  put "$d" "$(ago 1)" 01-a review round=1
   put "$d" "$(ago 1)" 01-a depth level=standard min=standard reviewers=1
   run_require "$d" 01-a implement round=1 agent=y
-  assert_eq 0 "$RC" "re-dispatch at review"
+  assert_eq 0 "$RC" "re-dispatch at implement past depth"
+}
+
+test_implement_after_review_is_next_round() {
+  local d
+  d=$(new_run $'## Rounds\n\n1\n')
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 0 "$RC" "re-dispatch at implement"
+  put "$d" "$(ago 1)" 01-a review round=1
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 1 "$RC" "same round after review"
+  assert_contains "$OUT" "round order:"
+  run_require "$d" 01-a implement round=2 agent=y
+  assert_eq 1 "$RC" "round 2 after review"
+  assert_contains "$OUT" "limit rounds:"
+}
+
+test_second_run_start_refused() {
+  local d
+  d=$(new_run $'## Elapsed\n\n10\n')
+  run_require "$d" run start branch=b base=main
+  assert_eq 0 "$RC" "run start in empty ledger"
+  put "$d" "$(ago 11)" run start branch=b base=main
+  run_require "$d" run start branch=b base=main
+  assert_eq 1 "$RC" "second run start"
+  assert_contains "$OUT" "run already started"
+  run_require "$d" 01-a implement round=1 agent=x
+  assert_eq 1 "$RC" "implement after elapsed"
+  assert_contains "$OUT" "limit elapsed"
 }
 
 test_pass_round_must_be_current() {
