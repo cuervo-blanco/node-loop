@@ -7,7 +7,8 @@
 # (brief `## Checks`, every plan node `## Acceptance`, each routed specialist `## Verify`; no brief command is an
 # input error). Each command runs with `bash -c`, stdin from /dev/null, in a throwaway clone of REPO made with
 # `git clone --no-local --no-checkout` and checked out detached at the RUN_BRANCH HEAD sha, in a fresh mktemp
-# directory of its own, never in REPO; the clone has no origin and is deleted right after the command. Nothing is
+# directory of its own, never in REPO; the clone holds REPO's local branches (refs/heads/*, same commits) but has no
+# origin, remote, reflog or FETCH_HEAD, and is deleted right after the command. Nothing is
 # restored in place: each command starts on a fresh clone holding exactly the recorded tracked content, and nothing a
 # command does through its clone reaches REPO's refs, config or objects. Modification detection is best effort; a
 # process a command leaves running in the background is not contained.
@@ -115,14 +116,16 @@ while [ "$i" -lt "$NCMDS" ]; do
   src=${SRCS[$i]}
   # Every command starts on its own fresh clone of the recorded revision, in a mktemp directory of its own: what a
   # command does to tracked files, HEAD, refs or config through its clone does not reach REPO or the next command's
-  # clone. The clone's origin and reflog are removed so it keeps no path back to REPO. Background processes a command
+  # clone. The clone gets every local branch of REPO at the same commit (fetched before origin is removed); its
+  # origin and reflog are then removed so it keeps no path back to REPO. Background processes a command
   # leaves running are out of scope.
   cdir=$(mktemp -d "$work/c.XXXXXX")
   clone="$cdir/clone"
   { git clone --quiet --no-local --no-checkout -o origin "$REPO" "$clone" &&
     git -C "$clone" checkout --quiet --detach "$sha" &&
+    git -C "$clone" fetch --quiet --no-tags --no-write-fetch-head origin '+refs/heads/*:refs/heads/*' &&
     git -C "$clone" remote remove origin &&
-    rm -rf "$clone/.git/logs"; } >/dev/null 2>&1 || {
+    rm -rf "$clone/.git/logs" "$clone/.git/FETCH_HEAD"; } >/dev/null 2>&1 || {
     rmtree "$cdir"
     printf 'finish: git clone of %s at %s failed\n' "$REPO" "$sha" >&2
     exit 2

@@ -433,4 +433,36 @@ EOF
   assert_not_contains "$log" 'gone from the grammar' "statement text is not a command"
 }
 
+test_checks_plain_items_required() {
+  local d sha
+  d=$(new_run main '- `true`
+- false
+- run `false` here')
+  plan_done "$d"
+  sha=$(git -C "$(repo_of "$d")" rev-parse main)
+  run_finish "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "OUTCOME=incomplete" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+  assert_contains "$(cat "$d/checks/$sha.md")" '$ false' "plain item run as written"
+  assert_contains "$(cat "$d/checks/$sha.md")" '$ run `false` here' "item with a span in prose run as written"
+}
+
+test_clone_has_repo_branches() {
+  local d repo main_sha other_sha
+  d=$(new_run run '- placeholder')
+  repo=$(repo_of "$d")
+  main_sha=$(git -C "$repo" rev-parse main)
+  other_sha=$(git -C "$repo" commit-tree "main^{tree}" -p main -m other)
+  git -C "$repo" update-ref refs/heads/other "$other_sha"
+  git -C "$repo" checkout -q run
+  printf '# Brief\n\n## Checks\n\n%s\n' '- `git log --oneline main..HEAD`
+- `test "$(git rev-parse refs/heads/main)" = '"$main_sha"'`
+- `test "$(git rev-parse refs/heads/other)" = '"$other_sha"'`
+- `test "$(git remote | wc -l | tr -d " ")" = 0 && test ! -e .git/logs && test ! -e .git/FETCH_HEAD && ! grep -rqF "'"$repo"'" .git`' >"$d/brief.md"
+  plan_done "$d"
+  run_finish "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "OUTCOME=done" "$(printf '%s\n' "$OUT" | tail -n 1)" "last stdout line"
+}
+
 run_tests

@@ -14,11 +14,12 @@
 # shellcheck disable=SC1091
 . "$(dirname "${BASH_SOURCE[0]}")/sections.sh"
 
-# item_command <whole>: read items on stdin, print the command of each (trimmed, non-empty); an item without one is
-# skipped. A leading `[ ] ` or `[x] ` is dropped first. <whole> is 1 for a brief `## Checks` or specialist `## Verify`
-# item, which is always a command: when it starts and ends with a backtick the command is the text between its first and
-# last character, inner backticks kept (a double-backtick span drops two delimiter backticks on each side). <whole> is 0
-# for a plan node `## Acceptance` item, which is judged from the diff unless it ends in a ` - ` + backtick separator.
+# item_command <whole>: read items on stdin, print the command of each (trimmed, non-empty). A leading `[ ] ` or `[x] `
+# is dropped first. <whole> is 1 for a brief `## Checks` or specialist `## Verify` item, which is always a command:
+# when it starts and ends with a backtick the command is the text between its first and last character, inner
+# backticks kept (a double-backtick span drops two delimiter backticks on each side); else the separator rule below;
+# else the whole item text. <whole> is 0 for a plan node `## Acceptance` item, which is judged from the diff (no
+# command) unless it ends in a ` - ` + backtick separator.
 # In both modes an item that ends with a backtick and holds such a separator (and is not taken whole) has as its
 # command the text after the last separator, up to the final backtick (inner backticks kept).
 item_command() {
@@ -44,6 +45,10 @@ item_command() {
         if (pos > 0 && pos + 3 < n) cmd = substr(s, pos + 4, n - pos - 4)
       }
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+      if (cmd == "" && whole == 1) {
+        cmd = s
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", cmd)
+      }
       if (cmd != "") print cmd
     }
   '
