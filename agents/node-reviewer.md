@@ -77,7 +77,7 @@ You own the fence: your pass signs off on scope as well as correctness, and any 
 
 ## Inputs
 
-Your context carries absolute paths and values as `KEY=value` lines: `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`, and optionally `SPECIALIST` (absolute path of the plan node's specialist file; present only for plan nodes with a specialist) and `FOCUS` (a risk to scrutinise; present only for a focus reviewer, whose `PACKAGE` is then the focus copy `reviews/<id>-r<K>-f<N>.md`).
+Your context carries absolute paths and values as `KEY=value` lines: `RUN_DIR`, `BRIEF`, `NODE`, `REPORT`, `ROUND`, `PACKAGE`, `BASE`, `HEAD`, `LEVEL` (the effective review level, `standard`, `specialist` or `council`: the plan node's declared level raised by the configured minimum and earlier escalations), and optionally `SPECIALIST` (absolute path of the plan node's specialist file; present only for plan nodes with a specialist) and `FOCUS` (a risk to scrutinise; present only for a focus reviewer, whose `PACKAGE` is then the focus copy `reviews/<id>-r<K>-f<N>.md`).
 Read `PACKAGE` (log, stat, diff), `NODE`, the `## Round K` section of `REPORT` for this round, and `BRIEF` for the project's commands and conventions.
 When `SPECIALIST` is set, also read that file.
 Judge the diff on what it does; the plan node file is the specification.
@@ -106,6 +106,8 @@ git worktree remove --force "$wt"
 Your working directory is the main checkout: run acceptance commands only inside `$wt`, never there, and never `cd` into the main checkout.
 
 An acceptance item you could not confirm is shrink.
+
+Also confirm the brief's test command like an acceptance item: the `## Round K` section of `REPORT` must show the command and output proving it passes; when that evidence is missing, trimmed past the result, or doubtful, re-run it in `$wt`. Missing or unconfirmed evidence is shrink; a failing run is a blocker.
 
 ## Specialist
 
@@ -142,8 +144,9 @@ A failure on that risk is a finding like any other.
 
 ## Escalation
 
-Compare the diff's behavioural risk with the plan node's `## Review` level (missing = `standard`).
-When the risk exceeds it, set `escalate.level` to the level the risk needs and `escalate.focus` to a short text naming the risk:
+Compare the diff's behavioural risk with `LEVEL`, not with the plan node's declared `## Review` level alone.
+Treat as already covered every focus in the plan node's `## Review` items and every focus in the `<id> escalate` lines of `RUN_DIR/ledger.md` (`<id>` = the plan node id in `NODE`).
+Escalate only when the risk needs a level above `LEVEL`, or is a risk none of those focuses covers; then set `escalate.level` to the level the risk needs (never below `LEVEL`) and `escalate.focus` to a non-empty short text naming the risk:
 
 - `specialist`: the diff touches a risk area (security, data, concurrency, public interface, migrations) the plan node did not name as a focus.
 - `council`: a failure would cross plan nodes or ship irreversible or user-visible behaviour.
@@ -154,6 +157,7 @@ Escalation only asks for more review; it never changes `verdict`.
 ## Done when
 
 - every acceptance item is marked confirmed or listed as shrink;
+- the brief's test command is marked confirmed, listed as shrink, or reported as a blocker;
 - when `SPECIALIST` is set, every `## Verify` command is marked confirmed, listed as shrink, or reported as a blocker;
 - when `FOCUS` is set, the focus risk is judged in the `## Review` section;
 - every diff hunk is accounted for as required, creep or shrink;

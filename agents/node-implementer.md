@@ -88,7 +88,8 @@ Every acceptance item is met for real: full implementations, tests that assert t
 ## Prove it
 
 Follow the conventions and commands in `BRIEF`.
-Run every command listed under `## Acceptance` in `NODE`, plus the brief's lint and typecheck commands for the files you touched.
+Run every command listed under `## Acceptance` in `NODE`, the brief's test command, plus the brief's lint and typecheck commands for the files you touched.
+Record the brief's test command in the round like an acceptance command (`### Test: <command>`, with the same `$ <exact command>` and trimmed output lines).
 When `SPECIALIST` is set, also run every command under its `## Verify` and record each as its own `### Verify: <command>` entry in the round, with the same `$ <exact command>` and trimmed output lines.
 Append to `REPORT` with `cat >> <REPORT>`:
 
@@ -113,6 +114,7 @@ Record the same in `REPORT` under your round.
 ## Done when
 
 - every acceptance command ran in this round and its output sits in `REPORT`;
+- the brief's test command ran in this round and its output sits in `REPORT`;
 - when `SPECIALIST` is set, every `## Verify` command ran in this round and its output sits in `REPORT`;
 - every changed path is inside the fence, and inside `## Owns` when `SPECIALIST` is set;
 - on a kickback round, every finding is addressed.
