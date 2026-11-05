@@ -119,11 +119,14 @@ test_implement_round_order() {
   assert_eq 1 "$RC" "after blocked"
   run_require "$d" 01-a implement round=2 agent=x
   assert_eq 0 "$RC" "next round after blocked"
-  # Re-dispatch after a crash: only a last implement keeps the round; depth and escalate are ignored.
+  # Same round only after a `run resume` following the last implement; depth and escalate are ignored.
   d=$(new_run)
   put "$d" "$(ago 1)" 01-a implement round=1 agent=x
   run_require "$d" 01-a implement round=1 agent=y
-  assert_eq 0 "$RC" "re-dispatch at implement"
+  assert_eq 1 "$RC" "same round at implement, no resume"
+  put "$d" "$(ago 1)" run resume
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 0 "$RC" "re-dispatch at implement after resume"
   run_require "$d" 01-a implement round=2 agent=y
   assert_eq 1 "$RC" "skip ahead at implement"
   put "$d" "$(ago 1)" 01-a depth level=standard min=standard reviewers=1
@@ -135,8 +138,9 @@ test_implement_after_review_is_next_round() {
   local d
   d=$(new_run $'## Rounds\n\n1\n')
   put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  put "$d" "$(ago 1)" run resume
   run_require "$d" 01-a implement round=1 agent=y
-  assert_eq 0 "$RC" "re-dispatch at implement"
+  assert_eq 0 "$RC" "re-dispatch at implement after a resume"
   put "$d" "$(ago 1)" 01-a review round=1
   run_require "$d" 01-a implement round=1 agent=y
   assert_eq 1 "$RC" "same round after review"
@@ -144,6 +148,36 @@ test_implement_after_review_is_next_round() {
   run_require "$d" 01-a implement round=2 agent=y
   assert_eq 1 "$RC" "round 2 after review"
   assert_contains "$OUT" "limit rounds:"
+}
+
+test_redispatch_needs_resume() {
+  local d
+  d=$(new_run $'## Rounds\n\n1\n')
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 1 "$RC" "same round without a resume"
+  assert_contains "$OUT" "round order: implement round=1 is not the next round 2"
+  run_require "$d" 01-a implement round=2 agent=y
+  assert_eq 1 "$RC" "next round without a resume"
+  assert_contains "$OUT" "limit rounds:"
+  put "$d" "$(ago 1)" run resume
+  run_require "$d" 01-a implement round=1 agent=y
+  assert_eq 0 "$RC" "same round after a resume"
+  put "$d" "$(ago 1)" 01-a implement round=1 agent=y
+  run_require "$d" 01-a implement round=1 agent=z
+  assert_eq 1 "$RC" "same round again, no new resume"
+  assert_contains "$OUT" "round order:"
+}
+
+test_redispatch_bounded_through_ledger() {
+  local d i
+  d=$(new_run $'## Rounds\n\n1\n')
+  for i in 1 2 3 4 5; do
+    RC=0
+    "$SCRIPTS/ledger" "$d" 01-a implement round=1 agent=x 2>"$ERR_FILE" || RC=$?
+  done
+  assert_eq 1 "$RC" "fifth call refused"
+  assert_eq 1 "$(grep -c ' 01-a implement' "$d/ledger.md")" "one implement line"
 }
 
 test_second_run_start_refused() {
@@ -205,8 +239,9 @@ test_concurrency_same_node_relogged() {
   local d
   d=$(new_run $'## Concurrency\n\n1\n')
   put "$d" "$(ago 1)" 01-a implement round=1 agent=x
+  put "$d" "$(ago 1)" run resume
   run_require "$d" 01-a implement round=1 agent=y
-  assert_eq 0 "$RC" "own re-logged implement"
+  assert_eq 0 "$RC" "own re-logged implement after a resume"
 }
 
 test_elapsed_implement_review_scout_plan() {

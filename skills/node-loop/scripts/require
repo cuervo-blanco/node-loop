@@ -4,7 +4,8 @@
 # Usage: require <run-dir> <subject> <event> [k=v...]
 # Gates (limits come from `policy limits <run-dir>`, state from <run-dir>/ledger.md; a missing ledger is empty):
 #   <id> implement round=K   round order (R = round of the plan node's last implement line, 0 when none; E = its last event
-#                            ignoring depth and escalate; K must equal R only when E is implement (a crash re-dispatch),
+#                            ignoring depth and escalate; K must equal R only when E is implement and a `run resume` line
+#                            follows the plan node's last implement line (a lost-session re-dispatch),
 #                            else R + 1), limit rounds (K > ROUNDS), limit concurrency (other plan nodes whose last event,
 #                            ignoring depth and escalate, is implement or review >= CONCURRENCY), limit elapsed
 #   <id> review              limit elapsed
@@ -60,6 +61,14 @@ node_state() {
     }
     $2 == id && $3 != "depth" && $3 != "escalate" { e = $3 }
     END { print r + 0, (e == "" ? "none" : e) }' "$ledger_file"
+}
+
+# resumed_since_implement <id>: print 1 when a `run resume` line follows the plan node's last implement line, else 0.
+resumed_since_implement() {
+  awk -v id="$1" '
+    $2 == id && $3 == "implement" { s = 0 }
+    $2 == "run" && $3 == "resume" { s = 1 }
+    END { print s + 0 }' "$ledger_file"
 }
 
 gate=none
@@ -155,7 +164,9 @@ if [ "$gate" = implement ]; then
   cur=${state% *}
   last=${state#* }
   case "$last" in
-    implement) next=$cur ;;
+    implement)
+      if [ "$(resumed_since_implement "$subject")" = 1 ]; then next=$cur; else next=$((cur + 1)); fi
+      ;;
     *) next=$((cur + 1)) ;;
   esac
   if [ "$(strip_zeros "$round")" != "$next" ]; then
