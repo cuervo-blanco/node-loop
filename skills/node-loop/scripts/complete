@@ -10,7 +10,8 @@
 #   array; a file without a "creep" or a "shrink" array is not a reviewer verdict.
 # done: sources <run-dir>/meta.env (REPO, RUN_BRANCH, BASE_SHA) and checks, each independently so every problem is listed:
 #   1. a `plan approved` line exists;
-#   2. every nodes/*.md id and every id with a `queued` ledger line has `merged` as its last event (ignoring depth and
+#   2. every nodes/*.md id and every id with a `queued` ledger line after the last `plan revised` line (all `queued` lines
+#      when there is none) has `merged` as its last event (ignoring depth and
 #      escalate); a queued id without a nodes/<id>.md is also unmet as `plan node file missing`;
 #   3. every commit of BASE_SHA..RUN_BRANCH has a subject `<id>: ...` of a known plan node, and each id has as many
 #      such commits as `merged` lines (a merged id without a nodes/<id>.md is unmet, never an input error);
@@ -19,6 +20,7 @@
 #      the last landing of each id is also re-checked with the `pass` verdict recompute;
 #   5. `policy council` is not failing, a council decision (`council skipped|done`) follows the last `merged` line, and
 #      it is `council done verdict=clean blockers=0` when the policy says `run` (`council done verdict=fix` is unmet either way);
+#      when a `council done` follows the last `merged` line, the last one decides even if `council skipped` comes after it;
 #      a `council done verdict=clean` decision is recomputed from <run-dir>/council/verdict.md: its `## Verdict` first line
 #      starts with `clean` and no `## Verified` item has a first word (ignoring leading `*` `[` backtick and trailing
 #      `:` `,` `*` `]` backtick) of `blocker` or `major`;
@@ -165,7 +167,10 @@ check_done() {
     node_ids="${node_ids:+$node_ids$'\n'}$id"
   done
   merged_ids=$(awk '$2 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $3 == "merged" { print $2 }' "$ledger_file" | sort -u)
-  queued_ids=$(awk '$2 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $3 == "queued" { print $2 }' "$ledger_file" | sort -u)
+  queued_ids=$(awk '
+    $2 == "plan" && $3 == "revised" { delete q; nq = 0 }
+    $2 ~ /^[0-9][0-9]-[a-z0-9-]+$/ && $3 == "queued" { q[++nq] = $2 }
+    END { for (i = 1; i <= nq; i++) print q[i] }' "$ledger_file" | sort -u)
   ids=$(printf '%s\n%s\n%s\n' "$node_ids" "$merged_ids" "$queued_ids" | sed '/^$/d' | sort -u)
   required_ids=$(printf '%s\n%s\n' "$node_ids" "$queued_ids" | sed '/^$/d' | sort -u)
 
@@ -293,7 +298,8 @@ EOF
   if [ "$rc" -ne 0 ]; then
     add "policy council failed"
   fi
-  dec=$(awk '
+  # The last `council done` after the last merge decides when one exists, so a later `council skipped` cannot hide it.
+  dec=$(awk -v lm="$last_merged" '
     $2 == "council" && ($3 == "skipped" || $3 == "done") {
       n = NR; ev = $3; v = "none"; b = "none"
       for (i = 4; i <= NF; i++) {
@@ -301,8 +307,12 @@ EOF
         if ($i ~ /^verdict=/) v = substr($i, 9)
         if ($i ~ /^blockers=/) b = substr($i, 10)
       }
+      if (ev == "done") { dn = n; dv = v; db = b }
     }
-    END { if (n) print n, ev, v, b }' "$ledger_file")
+    END {
+      if (dn > lm) print dn, "done", dv, db
+      else if (n) print n, ev, v, b
+    }' "$ledger_file")
   if [ -z "$dec" ]; then
     add "no council decision after the last merge"
   else

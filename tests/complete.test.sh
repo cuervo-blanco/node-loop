@@ -457,6 +457,43 @@ test_done_council_verdicts() {
   assert_eq "unmet: council verdict fix with 2 blockers" "$OUT" "fix under skip policy"
 }
 
+test_done_fix_then_skipped_unmet() {
+  local d
+  d=$(done_run standard)
+  drop "$d" ' council '
+  put "$d" council done verdict=fix blockers=2
+  put "$d" council skipped -- later
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: council verdict fix with 2 blockers" "$OUT" "fix then skipped"
+}
+
+test_done_plan_revision_drops_queued() {
+  local d
+  d=$(done_run standard)
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" 01-a queued wave=1 deps=none
+  put "$d" 02-b queued wave=1 deps=none
+  put "$d" 01-a implement round=1 agent=x
+  put "$d" 01-a review round=1
+  put "$d" 01-a pass round=1
+  put "$d" 01-a merged commits=1
+  put "$d" council skipped -- standard
+  checks_at "$d"
+  run_complete done "$d"
+  assert_contains "$OUT" "unmet: 02-b not integrated (last event: queued)"
+  put "$d" plan revised -- drop 02-b
+  put "$d" plan approved
+  checks_at "$d"
+  run_complete done "$d"
+  assert_eq 0 "$RC" "exit after revision"
+  assert_not_contains "$OUT" "02-b"
+  put "$d" 02-b queued wave=1 deps=none
+  run_complete done "$d"
+  assert_contains "$OUT" "unmet: 02-b not integrated (last event: queued)"
+}
+
 test_done_no_council_decision_after_last_merge() {
   local d
   d=$(done_run standard)
