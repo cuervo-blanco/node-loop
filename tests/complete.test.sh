@@ -196,10 +196,379 @@ test_input_errors_exit_2() {
   assert_eq 2 "$RC" "bad round"
   run_complete pass "$d" 01-a
   assert_eq 2 "$RC" "too few args"
-  run_complete done "$d"
+  run_complete bogus "$d"
   assert_eq 2 "$RC" "unknown subcommand"
   run_complete
   assert_eq 2 "$RC" "no args"
+}
+
+# --- done gate: a real repo and run dir ---
+
+TS=2026-01-01T00:00:00Z
+
+# put <run-dir> <subject> <event> [k=v...]: hand-write a ledger line.
+put() {
+  local d=$1
+  shift
+  printf '%s %s\n' "$TS" "$*" >>"$d/ledger.md"
+}
+
+# drop <run-dir> <regex>: remove ledger lines matching the extended regex.
+drop() {
+  { grep -vE "$2" "$1/ledger.md" || true; } >"$1/ledger.tmp"
+  mv "$1/ledger.tmp" "$1/ledger.md"
+}
+
+# head_of <run-dir>: the full sha of RUN_BRANCH.
+head_of() {
+  git -C "$(sed -n 's/^REPO=//p' "$1/meta.env")" rev-parse run
+}
+
+# checks_at <run-dir> [failed]: replace every `run checks` line by one for the current RUN_BRANCH HEAD.
+checks_at() {
+  drop "$1" ' run checks '
+  put "$1" run checks "sha=$(head_of "$1")" "failed=${2:-0}"
+}
+
+# done_run <review-body> [landing-content]: a run dir whose plan node 01-a is merged by one landing commit on branch `run`.
+# The reviewed range (branch `work`) holds the content "one"; the landing commit holds the second argument (default "one").
+# The ledger is complete: plan approved, pass, merged, council skipped, run checks at HEAD.
+done_run() {
+  local repo d base work content=${2:-one}
+  repo=$(make_repo)
+  d=$(new_tmp)
+  mkdir "$d/nodes" "$d/reviews"
+  base=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q -b work
+  printf 'one\n' >"$repo/a.txt"
+  git -C "$repo" add a.txt
+  git -C "$repo" commit -q -m wip
+  work=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q -b run "$base"
+  printf '%s\n' "$content" >"$repo/a.txt"
+  git -C "$repo" add a.txt
+  git -C "$repo" commit -q -m "01-a: goal"
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=run\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  printf '# 01-a: x\n\n## Review\n\n%s\n' "$1" >"$d/nodes/01-a.md"
+  printf '# Review package\n\n- Round: 1\n- Range: main..work (%s..%s)\n' "$base" "$work" >"$d/reviews/01-a-r1.md"
+  printf '%s\n' "$PASS_JSON" >"$d/reviews/01-a-r1.json"
+  printf '%s\n' "$PASS_JSON" >"$d/reviews/01-a-r1-f1.json"
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" 01-a queued wave=1 deps=none
+  put "$d" 01-a implement round=1 agent=x
+  put "$d" 01-a review round=1
+  put "$d" 01-a pass round=1
+  put "$d" 01-a merged commits=1
+  put "$d" council skipped -- standard
+  checks_at "$d"
+  printf '%s\n' "$d"
+}
+
+test_done_fully_valid_run_is_met() {
+  local d
+  d=$(done_run standard)
+  run_complete done "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "" "$OUT" "stdout"
+}
+
+test_done_plan_not_approved() {
+  local d
+  d=$(done_run standard)
+  drop "$d" ' plan approved'
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: plan not approved" "$OUT" "stdout"
+}
+
+test_done_plan_node_not_merged() {
+  local d
+  d=$(done_run standard)
+  put "$d" 01-a blocked round=1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: 01-a not integrated (last event: blocked)" "$OUT" "stdout"
+  d=$(done_run standard)
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" council skipped -- standard
+  checks_at "$d"
+  run_complete done "$d"
+  assert_contains "$OUT" "unmet: 01-a not integrated (last event: none)"
+}
+
+test_done_depth_and_escalate_do_not_hide_merged() {
+  local d
+  d=$(done_run standard)
+  put "$d" 01-a depth level=standard min=standard reviewers=1
+  run_complete done "$d"
+  assert_eq 0 "$RC" "exit"
+}
+
+test_done_unlabelled_commit() {
+  local d repo short
+  d=$(done_run standard)
+  repo=$(sed -n 's/^REPO=//p' "$d/meta.env")
+  printf 'x\n' >"$repo/stray.txt"
+  git -C "$repo" add stray.txt
+  git -C "$repo" commit -q -m "stray"
+  short=$(git -C "$repo" rev-parse --short=7 HEAD)
+  checks_at "$d"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: commit $short is not a plan node landing: stray" "$OUT" "stdout"
+}
+
+test_done_commit_count_must_match_merged_lines() {
+  local d
+  d=$(done_run standard)
+  put "$d" 01-a merged commits=1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: 01-a: 1 landing commits for 2 merged lines"
+}
+
+test_done_landed_diff_differs_from_reviewed_range() {
+  local d short
+  d=$(done_run standard two)
+  short=$(git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" rev-parse --short=7 run)
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "stdout"
+}
+
+test_done_missing_package_or_pass() {
+  local d short
+  d=$(done_run standard)
+  short=$(git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" rev-parse --short=7 run)
+  rm "$d/reviews/01-a-r1.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "missing package"
+  assert_contains "$OUT" "unmet: 01-a: landed commit $short differs from the range reviewed in round 1"
+  d=$(done_run standard)
+  drop "$d" ' 01-a pass '
+  run_complete done "$d"
+  assert_eq 1 "$RC" "no pass"
+  assert_eq "unmet: 01-a: merged without a pass" "$OUT" "stdout"
+}
+
+test_done_merged_id_without_plan_node_file() {
+  local d
+  d=$(done_run standard)
+  rm "$d/nodes/01-a.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: 01-a: plan node file missing" "$OUT" "stdout"
+}
+
+test_done_escalated_focus_without_verdict() {
+  local d
+  d=$(done_run standard)
+  put "$d" 01-a escalate round=1 level=specialist -- data
+  rm "$d/reviews/01-a-r1-f1.json"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: 01-a round 1: reviews/01-a-r1-f1.json missing" "$OUT" "stdout"
+}
+
+test_done_council_required_but_skipped() {
+  local d
+  d=$(done_run $'council\n- scope')
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: council required but skipped" "$OUT" "stdout"
+}
+
+test_done_council_verdicts() {
+  local d
+  d=$(done_run $'council\n- scope')
+  drop "$d" ' council '
+  put "$d" council done verdict=fix blockers=1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "fix"
+  assert_eq "unmet: council verdict fix with 1 blockers" "$OUT" "stdout"
+  put "$d" council done verdict=clean blockers=0
+  run_complete done "$d"
+  assert_eq 0 "$RC" "clean last"
+  assert_eq "" "$OUT" "stdout"
+  d=$(done_run standard)
+  drop "$d" ' council '
+  put "$d" council done verdict=fix blockers=2
+  run_complete done "$d"
+  assert_eq "unmet: council verdict fix with 2 blockers" "$OUT" "fix under skip policy"
+}
+
+test_done_no_council_decision_after_last_merge() {
+  local d
+  d=$(done_run standard)
+  drop "$d" ' council '
+  run_complete done "$d"
+  assert_eq 1 "$RC" "none"
+  assert_eq "unmet: no council decision after the last merge" "$OUT" "stdout"
+  d=$(done_run standard)
+  drop "$d" ' council '
+  drop "$d" ' 01-a merged '
+  put "$d" council skipped -- early
+  put "$d" 01-a merged commits=1
+  checks_at "$d"
+  run_complete done "$d"
+  assert_eq "unmet: no council decision after the last merge" "$OUT" "decision before merge"
+}
+
+test_done_policy_council_failure() {
+  local d
+  d=$(done_run $'specialist\n- a')
+  printf '# 01-a: x\n\n## Review\n\nspecialist\n' >"$d/nodes/01-a.md"
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: policy council failed"
+}
+
+test_done_checks_failed_or_stale() {
+  local d short
+  d=$(done_run standard)
+  short=$(git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" rev-parse --short=7 run)
+  checks_at "$d" 1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "failed=1"
+  assert_eq "unmet: required checks have not passed at $short" "$OUT" "failed"
+  drop "$d" ' run checks '
+  put "$d" run checks "sha=$(sed -n 's/^BASE_SHA=//p' "$d/meta.env")" failed=0
+  run_complete done "$d"
+  assert_eq "unmet: required checks have not passed at $short" "$OUT" "older sha"
+  drop "$d" ' run checks '
+  run_complete done "$d"
+  assert_eq "unmet: required checks have not passed at $short" "$OUT" "no checks line"
+}
+
+test_done_checks_before_last_merge_are_stale() {
+  local d
+  d=$(done_run standard)
+  put "$d" 01-a merged commits=1
+  # A second merged line follows the checks line, though the landing count is wrong too: only the checks message is asserted.
+  run_complete done "$d"
+  assert_contains "$OUT" "unmet: required checks have not passed at"
+}
+
+test_done_every_problem_listed() {
+  local d
+  d=$(done_run standard)
+  drop "$d" ' plan approved'
+  checks_at "$d" 1
+  put "$d" 01-a blocked round=1
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "3" "$(printf '%s\n' "$OUT" | wc -l | tr -d '[:space:]')" "three lines"
+}
+
+test_done_zero_plan_nodes() {
+  local repo d base
+  repo=$(make_repo)
+  d=$(new_tmp)
+  mkdir "$d/nodes" "$d/reviews"
+  base=$(git -C "$repo" rev-parse HEAD)
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=main\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" council skipped -- no code
+  run_complete done "$d"
+  assert_eq 1 "$RC" "no checks yet"
+  assert_eq "unmet: required checks have not passed at ${base:0:7}" "$OUT" "stdout"
+  put "$d" run checks "sha=$base" failed=0
+  run_complete done "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "" "$OUT" "stdout"
+}
+
+test_done_zero_plan_nodes_must_be_at_base_sha() {
+  local repo d base
+  repo=$(make_repo)
+  printf 'two\n' >"$repo/b.txt"
+  git -C "$repo" add b.txt
+  git -C "$repo" commit -q -m second
+  base=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" branch old HEAD^
+  d=$(new_tmp)
+  mkdir "$d/nodes" "$d/reviews"
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=old\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  : >"$d/ledger.md"
+  put "$d" plan approved
+  put "$d" council skipped -- no code
+  put "$d" run checks "sha=$(git -C "$repo" rev-parse old)" failed=0
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_contains "$OUT" "unmet: no plan nodes but old"
+}
+
+test_done_colored_diff_config_does_not_hide_a_difference() {
+  local d short
+  d=$(done_run standard two)
+  short=$(git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" rev-parse --short=7 run)
+  git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" config color.ui always
+  git -C "$(sed -n 's/^REPO=//p' "$d/meta.env")" config diff.external /bin/true
+  run_complete done "$d"
+  assert_eq 1 "$RC" "exit"
+  assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "stdout"
+}
+
+# gitlink_run <run-dir>: give the reviewed range and the landing commit different submodule revisions.
+gitlink_run() {
+  local d=$1 repo base work
+  repo=$(sed -n 's/^REPO=//p' "$d/meta.env")
+  base=$(sed -n 's/^BASE_SHA=//p' "$d/meta.env")
+  git -C "$repo" checkout -q work
+  git -C "$repo" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,sub
+  git -C "$repo" commit -q -m wip2
+  work=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q run
+  git -C "$repo" update-index --add --cacheinfo 160000,2222222222222222222222222222222222222222,sub
+  git -C "$repo" commit -q --amend -m "01-a: goal"
+  printf '# Review package\n\n- Round: 1\n- Range: main..work (%s..%s)\n' "$base" "$work" >"$d/reviews/01-a-r1.md"
+  checks_at "$d"
+}
+
+test_done_submodule_config_does_not_hide_a_gitlink_difference() {
+  local d repo short
+  d=$(done_run standard)
+  repo=$(sed -n 's/^REPO=//p' "$d/meta.env")
+  gitlink_run "$d"
+  short=$(git -C "$repo" rev-parse --short=7 run)
+  run_complete done "$d"
+  assert_eq 1 "$RC" "default exit"
+  assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "default stdout"
+  git -C "$repo" config diff.ignoreSubmodules all
+  run_complete done "$d"
+  assert_eq 1 "$RC" "ignoreSubmodules exit"
+  assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "ignoreSubmodules stdout"
+  git -C "$repo" config --unset diff.ignoreSubmodules
+  git -C "$repo" config diff.submodule log
+  run_complete done "$d"
+  assert_eq 1 "$RC" "submodule=log exit"
+  assert_eq "unmet: 01-a: landed commit $short differs from the range reviewed in round 1" "$OUT" "submodule=log stdout"
+}
+
+test_done_unreadable_review_range_exits_2() {
+  local d
+  d=$(done_run standard)
+  sed -i.bak 's/(\([0-9a-f]*\)\.\./(0000000000000000000000000000000000000000../' "$d/reviews/01-a-r1.md"
+  run_complete done "$d"
+  assert_eq 2 "$RC" "exit"
+}
+
+test_done_input_errors() {
+  local d
+  d=$(done_run standard)
+  run_complete done "$d/nope"
+  assert_eq 2 "$RC" "missing run dir"
+  run_complete done
+  assert_eq 2 "$RC" "no run dir"
+  printf 'REPO=%s\n' "$(sed -n 's/^REPO=//p' "$d/meta.env")" >"$d/meta.env"
+  run_complete done "$d"
+  assert_eq 2 "$RC" "missing meta.env keys"
+  printf 'REPO=%s\nRUN_BRANCH=nobranch\nBASE_SHA=deadbeef\n' "$(mktemp -d "$TMP_ROOT/r.XXXXXX")" >"$d/meta.env"
+  run_complete done "$d"
+  assert_eq 2 "$RC" "git failure"
 }
 
 run_tests

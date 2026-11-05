@@ -8,6 +8,7 @@
 #   <id> review              limit elapsed
 #   scout start, plan start  limit elapsed
 #   <id> pass round=K        delegated to `complete pass <run-dir> <id> K`: its unmet lines and exit code are returned as they are
+#   run done                 delegated to `complete done <run-dir>`: its unmet lines and exit code are returned as they are
 #   council start            limit councils (two `council done` lines already in the ledger)
 # Elapsed: the session starts at the last `run start` or `run resume` line (none: no gate); refused when the whole
 # minutes since then are >= ELAPSED. The timestamp is converted with awk integer arithmetic (days from civil), never with date flags.
@@ -56,6 +57,13 @@ case "$event" in
       esac
       rc=0
       "$SCRIPT_DIR/complete" pass "$run_dir" "$subject" "$round" || rc=$?
+      exit "$rc"
+    fi
+    ;;
+  done)
+    if [ "$subject" = run ]; then
+      rc=0
+      "$SCRIPT_DIR/complete" done "$run_dir" || rc=$?
       exit "$rc"
     fi
     ;;

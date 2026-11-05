@@ -83,7 +83,7 @@ MIN=direct" "$OUT" "second route"
 }
 
 test_investigate_without_code_skips_council() {
-  local run
+  local run sha
   run=$(start_run)
   policy_out plan "$run" investigate
   assert_eq "MODE=investigate
@@ -94,7 +94,16 @@ MIN=direct" "$OUT" "policy plan"
   assert_eq 0 "$RC" "council exit"
   assert_eq skip "$OUT" "no plan nodes"
   "$SCRIPTS/ledger" "$run" council skipped -- findings show no code change is needed
+  "$SCRIPTS/ledger" "$run" plan approved
+  RC=0
+  "$SCRIPTS/ledger" "$run" run done 2>"$TMP_ROOT/done.err" || RC=$?
+  assert_eq 1 "$RC" "run done before the checks line"
+  assert_contains "$(cat "$TMP_ROOT/done.err")" "ledger: refused: unmet: required checks have not passed at"
+  assert_not_contains "$(cat "$run/ledger.md")" " run done"
+  sha=$(git -C "$(sed -n 's/^REPO=//p' "$run/meta.env")" rev-parse "$(sed -n 's/^RUN_BRANCH=//p' "$run/meta.env")")
+  "$SCRIPTS/ledger" "$run" run checks "sha=$sha" failed=0
   "$SCRIPTS/ledger" "$run" run done
+  assert_contains "$(cat "$run/ledger.md")" " run done"
   assert_contains "$(cat "$run/ledger.md")" " plan done nodes=0 waves=0"
   assert_contains "$(cat "$run/ledger.md")" " council skipped -- findings"
 }

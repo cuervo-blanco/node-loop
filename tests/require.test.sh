@@ -220,4 +220,22 @@ test_ledger_refuses_pass_until_verdicts_pass() {
   assert_eq 1 "$(grep -c ' 01-a pass round=1' "$d/ledger.md")" "appended once"
 }
 
+test_run_done_routed_to_complete() {
+  local d repo base
+  d=$(pass_run)
+  repo=$(make_repo)
+  base=$(git -C "$repo" rev-parse HEAD)
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=main\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  run_require "$d" run done
+  assert_eq 1 "$RC" "unmet"
+  assert_contains "$OUT" "unmet: plan not approved"
+  RC=0
+  "$SCRIPTS/ledger" "$d" run done 2>"$ERR_FILE" || RC=$?
+  assert_eq 1 "$RC" "ledger refused"
+  assert_contains "$(cat "$ERR_FILE")" "ledger: refused: unmet: plan not approved" "refusal line"
+  assert_eq "" "$(cat "$d/ledger.md")" "nothing appended"
+  run_require "$d" council done verdict=clean blockers=0
+  assert_eq 0 "$RC" "council done is not gated"
+}
+
 run_tests
