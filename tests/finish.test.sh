@@ -353,4 +353,84 @@ test_missing_run_dir_is_usage_error() {
   assert_contains "$ERR" "finish: run dir not found" "stderr"
 }
 
+test_acceptance_command_parsing() {
+  local repo d base work sha log
+  repo=$(make_repo)
+  d=$(new_tmp)
+  mkdir "$d/nodes" "$d/reviews"
+  base=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q -b work
+  printf 'one\n' >"$repo/a.txt"
+  git -C "$repo" add a.txt
+  git -C "$repo" commit -q -m wip
+  work=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q -b run "$base"
+  printf 'one\n' >"$repo/a.txt"
+  git -C "$repo" add a.txt
+  git -C "$repo" commit -q -m "01-a: goal"
+  sha=$(git -C "$repo" rev-parse run)
+  printf 'REPO=%s\nBASE_BRANCH=main\nRUN_BRANCH=run\nBASE_SHA=%s\n' "$repo" "$base" >"$d/meta.env"
+  printf '# Brief\n\n## Checks\n\n- `true`\n' >"$d/brief.md"
+  cat >"$d/nodes/01-a.md" <<'EOF'
+# 01-a: x
+
+## Acceptance
+
+- [ ] no new public export in `src/index.ts`
+- [ ] count - `test "$(printf 'a`b' | wc -c | tr -d ' ')" = 3`
+
+## Review
+
+standard
+EOF
+  printf '# Review package\n\n- Round: 1\n- Range: main..work (%s..%s)\n' "$base" "$work" >"$d/reviews/01-a-r1.md"
+  printf '{"verdict":"pass","scope":{"creep":[],"shrink":[]},"findings":[]}\n' >"$d/reviews/01-a-r1.json"
+  : >"$d/ledger.md"
+  printf '2026-01-01T00:00:00Z %s\n' "plan approved" "01-a queued wave=1 deps=none" "01-a implement round=1 agent=x" \
+    "01-a review round=1" "01-a pass round=1" "01-a merged commits=1" "council skipped -- standard" >>"$d/ledger.md"
+  run_finish "$d"
+  assert_eq 0 "$RC" "exit"
+  assert_eq "OUTCOME=done" "$OUT" "stdout"
+  log=$(cat "$d/checks/$sha.md")
+  assert_contains "$log" "$(printf '$ test "$(printf '"'"'a`b'"'"' | wc -c | tr -d '"'"' '"'"')" = 3')" "whole command logged"
+  assert_not_contains "$log" 'src/index.ts' "diff-judged item is no command"
+}
+
+test_checks_item_forms() {
+  local d sha log brief
+  brief='- `test "$(printf '"'"'a`b'"'"' | wc -c | tr -d '"'"' '"'"')" = 3`'
+  brief="$brief"$'\n''- `test "$(printf '"'"'| `x` |\n'"'"' | grep -cE '"'"'^\| `(x|y)` \|'"'"')" = 1`'
+  brief="$brief"$'\n''- ``echo dbl-ran``'
+  d=$(new_run main "$brief")
+  cat >"$d/nodes/01-a.md" <<'EOF'
+# 01-a: x
+
+## Acceptance
+
+- [ ] severity `false` (judged from the diff)
+- [x] checked item - `echo checked-ran`
+- [ ] `ruled` and `run:blocked` are gone from the grammar - `! grep -nE 'ruled|run:blocked' /dev/null`
+- [ ] `finish` contains no `reset --hard`
+- [ ] `finish` contains no `reset --hard` - `! grep -q 'reset --hard' /dev/null`
+- [ ] `echo whole-acceptance-span`
+- [ ] `echo a` and `echo b` and `echo c`
+EOF
+  plan_done "$d"
+  sha=$(git -C "$(repo_of "$d")" rev-parse main)
+  run_finish "$d"
+  assert_not_contains "$OUT" "check failed" "prose item is no command"
+  log=$(cat "$d/checks/$sha.md")
+  assert_contains "$log" "$(printf '$ test "$(printf '"'"'a`b'"'"' | wc -c | tr -d '"'"' '"'"')" = 3')" "single-span brief item collected whole"
+  assert_contains "$log" "$(printf '$ test "$(printf '"'"'| `x` |\\n'"'"' | grep -cE '"'"'^\\| `(x|y)` \\|'"'"')" = 1')" "even-backtick brief item collected whole"
+  assert_contains "$log" '$ echo dbl-ran' "double-backtick brief item drops both delimiters"
+  assert_not_contains "$log" 'whole-acceptance-span' "separator-less acceptance span is diff-judged"
+  assert_not_contains "$log" '$ echo a` and' "several-span acceptance item is no command"
+  assert_contains "$log" '$ echo checked-ran' "checkbox item collected"
+  assert_not_contains "$log" '$ false' "span before prose is skipped"
+  assert_contains "$log" "$(printf '$ ! grep -nE '"'"'ruled|run:blocked'"'"' /dev/null')" "statement opening with a span: command after the separator"
+  assert_contains "$log" "$(printf '$ ! grep -q '"'"'reset --hard'"'"' /dev/null')" "statement holding spans: command after the last separator"
+  assert_not_contains "$log" '$ finish` contains' "several-span item without separator is no command"
+  assert_not_contains "$log" 'gone from the grammar' "statement text is not a command"
+}
+
 run_tests

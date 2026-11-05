@@ -51,6 +51,8 @@ Generated files the change produces (lockfiles, snapshots, migrations) belong in
 Each `## Acceptance` item is one checkable statement plus the exact command that proves it, as in the template.
 The reviewer runs those commands; an item without a command is judged by reading the diff, so reserve that for statements a diff answers directly ("no new public export in `src/index.ts`").
 Commands run from the root of the implementer's own checkout, so write them repo-relative (`python3 -m unittest test_todo.py`, never `cd /abs/path && ...`).
+A command is collected by the item's source. A plan node `## Acceptance` item yields a command only through its last ` - ` + backtick separator: the text between that separator and the item's final backtick (the item form `` - [ ] states the outcome - `cmd` ``, where the statement may itself open with a code span); an item with no separator is judged from the diff, whatever its backticks (``` `finish` contains no `reset --hard` ```), as is any item not ending in a backtick. A brief `## Checks` item and a specialist `## Verify` item are always commands: when the item starts and ends with a backtick, the command is the text between its first and last character, inner backticks kept (a double-backtick span `` ``cmd`` `` drops two backticks on each side); otherwise the separator rule applies.
+Every brief `## Checks` and `## Acceptance` command is run again by `scripts/finish` in a fresh clone of the final revision holding only tracked files, so a command that needs setup includes it (for example `npm ci && npm test`).
 Fence paths are repo-relative too; no absolute path appears anywhere in a plan node.
 
 ## Review level
